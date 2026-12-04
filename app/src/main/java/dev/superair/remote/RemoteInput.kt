@@ -47,7 +47,8 @@ object RemoteInput {
                 "delete" -> Pointer.key(KeyEvent.KEYCODE_DEL)
             }
             "action" -> action(o.optString("a"))
-            "panel" -> panel(o)
+            // Answered at once too: the iPhone's miniature waits on it to settle what it drew.
+            "panel" -> { panel(o); stateChanged() }
             // Answered at once, not at the next look: the iPhone draws the page it is turned to.
             "home" -> { home(o); stateChanged() }
             "icons" -> rounds(o.optJSONArray("pkgs"))

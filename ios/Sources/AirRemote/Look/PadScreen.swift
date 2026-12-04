@@ -278,6 +278,11 @@ public struct Miniature: View {
         var last: PanelAction?
     }
 
+    /// Where this phone last put an app, drawn at once rather than after the Flip's answer: the
+    /// cover moves the chip under the finger, and so does this. Dropped once the Flip agrees, or
+    /// after a moment if it did something else (a size that would not fit).
+    private struct Kept { var x: Int, y: Int, w: Int, h: Int, since: Date }
+    @State private var kept: [Int64: Kept] = [:]
     @State private var press: Press?
     @State private var lastTap: (id: Int64, at: Date)?
     @State private var pendingFocus: Task<Void, Never>?
@@ -293,7 +298,7 @@ public struct Miniature: View {
                         .frame(width: cw, height: ch)
                         .offset(x: CGFloat(i % Self.columns) * (cw + Self.gap), y: CGFloat(i / Self.columns) * (ch + Self.gap))
                 }
-                ForEach(apps) { app in
+                ForEach(shown) { app in
                     chip(app)
                         .frame(width: cw * CGFloat(app.w) + Self.gap * CGFloat(app.w - 1),
                                height: ch * CGFloat(app.h) + Self.gap * CGFloat(app.h - 1))
@@ -312,6 +317,39 @@ public struct Miniature: View {
                 .onChanged { changed($0, size: geo.size, cell: CGSize(width: cw + Self.gap, height: ch + Self.gap)) }
                 .onEnded { _ in ended() })
             .allowsHitTesting(enabled)
+        }
+        .onChange(of: apps) { _, now in
+            for app in now {
+                if let k = kept[app.id], k.x == app.x, k.y == app.y, k.w == app.w, k.h == app.h,
+                   press?.app?.id != app.id {
+                    kept[app.id] = nil
+                }
+            }
+        }
+    }
+
+    /// The apps as drawn: the Flip's, with what this phone has just done to them.
+    private var shown: [RemoteState.App] {
+        apps.map { app in
+            guard let k = kept[app.id] else { return app }
+            var a = app
+            a.x = k.x; a.y = k.y; a.w = k.w; a.h = k.h
+            return a
+        }
+    }
+
+    private func keep(_ app: RemoteState.App, x: Int? = nil, y: Int? = nil, w: Int? = nil, h: Int? = nil) {
+        let k = kept[app.id]
+        kept[app.id] = Kept(x: x ?? k?.x ?? app.x, y: y ?? k?.y ?? app.y, w: w ?? k?.w ?? app.w,
+                            h: h ?? k?.h ?? app.h, since: Date())
+    }
+
+    /// Let go: what was drawn gives way to the Flip's own state if it has not caught up shortly.
+    private func settle(_ id: Int64) {
+        guard let since = kept[id]?.since else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            if kept[id]?.since == since { kept[id] = nil }
         }
     }
 
@@ -353,7 +391,7 @@ public struct Miniature: View {
     }
 
     private func app(at c: Int, _ r: Int) -> RemoteState.App? {
-        apps.last { c >= $0.x && c < $0.x + $0.w && r >= $0.y && r < $0.y + $0.h }
+        shown.last { c >= $0.x && c < $0.x + $0.w && r >= $0.y && r < $0.y + $0.h }
     }
 
     private func changed(_ value: DragGesture.Value, size: CGSize, cell step: CGSize) {
@@ -393,6 +431,7 @@ public struct Miniature: View {
             if p.last != .size(columns: w, rows: h) {
                 p.last = .size(columns: w, rows: h)
                 Haptic.tick()
+                keep(app, w: w, h: h)
                 send(.panel(app.id, .size(columns: w, rows: h)))
             }
             hint = "\(w) × \(h)"
@@ -408,6 +447,7 @@ public struct Miniature: View {
                 if p.last != .place(column: column, row: row) {
                     p.last = .place(column: column, row: row)
                     Haptic.tick()
+                    keep(app, x: column, y: row)
                     send(.panel(app.id, .place(column: column, row: row)))
                 }
             }
@@ -421,6 +461,7 @@ public struct Miniature: View {
         guard let p = press else { return }
         press = nil
         hint = nil
+        if let id = p.app?.id { settle(id) }
         switch p.mode {
         case .undecided:
             Haptic.tick()
@@ -454,17 +495,30 @@ public struct Miniature: View {
     }
 }
 
-/// The phone's taps under the thumb. Nothing on a Mac.
+/// The phone's taps under the thumb, kept ready so the first one lands with the touch. Nothing on
+/// a Mac.
+@MainActor
 enum Haptic {
+    #if os(iOS)
+    private static let light: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .light); g.prepare(); return g
+    }()
+    private static let medium: UIImpactFeedbackGenerator = {
+        let g = UIImpactFeedbackGenerator(style: .medium); g.prepare(); return g
+    }()
+    #endif
+
     static func tick() {
         #if os(iOS)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        light.impactOccurred()
+        light.prepare()
         #endif
     }
 
     static func thud() {
         #if os(iOS)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        medium.impactOccurred()
+        medium.prepare()
         #endif
     }
 }
