@@ -3,12 +3,14 @@ import CoreGraphics
 
 /// How the phone's surface works: as a trackpad, or as a remote that is pointed.
 public enum PointerMode: String, CaseIterable, Sendable {
-    case touchpad, remote
+    /// APPS is not a way of pointing: it is Home, as the cover's third tab.
+    case touchpad, remote, apps
 
     public var title: String {
         switch self {
         case .touchpad: "TOUCHPAD"
         case .remote: "REMOTE"
+        case .apps: "APPS"
         }
     }
 }

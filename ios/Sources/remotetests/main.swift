@@ -69,6 +69,25 @@ let state = RemoteState(["glasses": true, "carrying": true,
                          "apps": [["label": "YouTube", "focused": true, "x": 0, "y": 0, "w": 2, "h": 3]]])
 check(state.glasses && state.carrying && state.apps.first?.w == 2, "the Flip's state is read")
 
+// Home, as the Flip sends it (RemoteInput.homeState) and as the APPS tab works it.
+let home = HomeState(["t": "home", "page": 1, "arranged": true, "sort": "RECENT", "folder": 7, "renaming": -1,
+                      "clock24": false, "battery": 53, "charging": true, "weather": "21°  Clear",
+                      "pages": [[["a": "a/.A"], NSNull(), ["f": 7, "n": "Tools", "apps": ["a/.A", "b/.B"]]], []],
+                      "apps": [["a/.A", "Alpha", "a"], ["b/.B", "Beta", "b"]],
+                      "notes": [["key": "k", "pkg": "b", "app": "Beta", "title": "Hi", "text": "", "time": 1, "clearable": false]]])
+check(home.pages.count == 2 && home.page == 1 && home.sort == .recent && !home.clock24, "Home's state is read")
+check(home.pages[0][1] == nil && home.pages[0][0] == .app("a/.A"), "Home's slots keep their gaps")
+check(home.openFolder()?.name == "Tools" && home.renaming == nil, "the open folder is found")
+check(home.packages == ["a", "b"] && home.notes.first?.clearable == false, "Home's packages and notes")
+let four: [HomeState.Item?] = [.app("1"), nil, .app("2"), .app("3"), .app("4")]
+check(HomeState.rowPositions(four) == [0.5, nil, 1.5, 2.5, 3.5], "a row of four sits half a column in")
+let drop = RemoteWire.home(.drop(fromPage: 0, fromSlot: 2, toPage: 1, toSlot: 4, into: true))
+check(drop["t"] as? String == "home" && drop["a"] as? String == "drop" && drop["ts"] as? Int == 4
+      && drop["into"] as? Bool == true, "a drop")
+check(RemoteWire.home(.folder(nil))["id"] as? Int64 == -1, "closing a folder")
+check(RemoteWire.home(.turnOff)["a"] as? String == "off", "TURN OFF")
+check(RemoteWire.icons(["a"])["pkgs"] as? [String] == ["a"], "asking for round icons")
+
 // The engine is TheHud's: a tap is a tap.
 var events: [GestureEvent] = []
 let recognizer = GestureRecognizer { events.append($0) }

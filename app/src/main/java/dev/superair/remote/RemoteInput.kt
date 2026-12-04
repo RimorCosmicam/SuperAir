@@ -6,7 +6,11 @@ import android.view.KeyEvent
 import dev.superair.Air
 import dev.superair.Pointer
 import dev.superair.glasses.GlassesPresenter
+import dev.superair.glasses.Battery
 import dev.superair.glasses.Home
+import dev.superair.glasses.Notes
+import dev.superair.glasses.Weather
+import dev.superair.glasses.roundIconPng
 import dev.superair.hud.touchpad.PhysicsMomentumScroller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +48,9 @@ object RemoteInput {
             }
             "action" -> action(o.optString("a"))
             "panel" -> panel(o)
+            // Answered at once, not at the next look: the iPhone draws the page it is turned to.
+            "home" -> { home(o); stateChanged() }
+            "icons" -> rounds(o.optJSONArray("pkgs"))
         }
         stateChanged()
     }
@@ -101,6 +108,73 @@ object RemoteInput {
         }
     }
 
+    /** The cover's APPS tab, worked from the iPhone: every tap the cover takes, with the same calls. */
+    private fun home(o: JSONObject) {
+        when (o.optString("a")) {
+            "launch" -> Home.app(o.optString("key"))?.let { Home.launch(it) }
+            "folder" -> o.optLong("id", -1).let { Home.openFolder = if (it < 0) null else it; if (it < 0) Home.renaming = null }
+            "page" -> Home.page = o.optInt("n").coerceIn(0, (Home.shown().size - 1).coerceAtLeast(0))
+            "search" -> if (Home.searching) Home.endSearch() else Home.startSearch()
+            "sort" -> Home.nextSort()
+            "settings" -> Home.toggleSettings()
+            "notifications" -> Home.toggleNotifications()
+            "clock" -> Home.toggleClock()
+            "units" -> Home.toggleUnits()
+            "labels" -> Home.toggleLabels()
+            "reset" -> { Home.resetToDefault(); Home.settingsOpen = false }
+            "off" -> { Home.settingsOpen = false; Home.turnOff() }
+            "rename" -> o.optLong("id", -1).let { Home.renaming = if (it < 0) null else it }
+            "drop" -> Home.drop(o.optInt("fp"), o.optInt("fs"), o.optInt("tp"), o.optInt("ts"), o.optBoolean("into"))
+            "takeOut" -> Home.takeOut(o.optLong("id"), o.optString("key"))
+            "addPage" -> { Home.addPage(); Home.page = Home.pages.size - 1 }
+            "note" -> Notes.list.firstOrNull { it.key == o.optString("key") }?.let { Notes.open(it) }
+            "dismiss" -> Notes.list.firstOrNull { it.key == o.optString("key") }?.let { Notes.dismiss(it) }
+            "dismissAll" -> Notes.dismissAll()
+        }
+    }
+
+    /** Home's round icons, for the packages the iPhone has not got yet. Drawn off the main thread. */
+    private fun rounds(pkgs: JSONArray?) {
+        val context = RemoteServer.context ?: return
+        val wanted = (0 until (pkgs?.length() ?: 0)).map { pkgs!!.optString(it) }.filter { it.isNotEmpty() }
+        if (wanted.isEmpty()) return
+        Thread {
+            for (pkg in wanted) {
+                val png = roundIconPng(context, pkg) ?: continue
+                RemoteServer.send(JSONObject().put("t", "round").put("pkg", pkg)
+                    .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)))
+            }
+        }.start()
+    }
+
+    /** Home as the cover shows it: the pages as shown, what is open over them, and its settings. */
+    private fun homeState(): JSONObject {
+        val pages = JSONArray()
+        for (page in Home.shown()) {
+            val slots = JSONArray()
+            for (item in page) slots.put(when (item) {
+                is Home.Item.App -> JSONObject().put("a", item.key)
+                is Home.Item.Folder -> JSONObject().put("f", item.id).put("n", item.name).put("apps", JSONArray(item.apps))
+                null -> JSONObject.NULL
+            })
+            pages.put(slots)
+        }
+        val catalog = JSONArray()
+        for (app in Air.apps) catalog.put(JSONArray().put(Home.key(app)).put(app.label).put(app.pkg))
+        val notes = JSONArray()
+        for (n in Notes.list) notes.put(JSONObject().put("key", n.key).put("pkg", n.pkg).put("app", n.app)
+            .put("title", n.title).put("text", n.text).put("time", n.time).put("clearable", n.clearable))
+        return JSONObject().put("t", "home")
+            .put("pages", pages).put("page", Home.page).put("arranged", Home.arranged)
+            .put("searching", Home.searching).put("query", Home.query).put("sort", Home.sort.name)
+            .put("settings", Home.settingsOpen).put("notifications", Home.notificationsOpen)
+            .put("folder", Home.openFolder ?: -1).put("renaming", Home.renaming ?: -1)
+            .put("clock24", Home.clock24).put("fahrenheit", Home.fahrenheit).put("labels", Home.labels)
+            .put("battery", Battery.level).put("charging", Battery.charging)
+            .put("weather", Weather.now?.let { "${it.temperature}°  ${Weather.label(it.code)}" } ?: "")
+            .put("apps", catalog).put("notes", notes)
+    }
+
     fun connected() {
         held = false
         iconsSent.clear()
@@ -118,6 +192,7 @@ object RemoteInput {
     // ------------------------------------------------------------------ state for the iPhone
 
     private var last: String? = null
+    private var lastHome: String? = null
     private val watcher = object : Runnable {
         override fun run() { stateChanged(); main.postDelayed(this, 500) }
     }
@@ -125,6 +200,7 @@ object RemoteInput {
     private fun watch() {
         main.removeCallbacks(watcher)
         last = null
+        lastHome = null
         main.post(watcher)
     }
 
@@ -148,6 +224,9 @@ object RemoteInput {
             .put("carrying", Pointer.carrying != null)
             .put("typing", Home.searching || Home.renaming != null)
             .put("apps", apps)
+        val home = homeState()
+        val homeText = home.toString()
+        if (homeText != lastHome) { lastHome = homeText; RemoteServer.send(home) }
         val text = state.toString()
         if (text == last) return
         last = text

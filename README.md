@@ -96,6 +96,41 @@ Starting by itself, and staying above the lock screen, both need SuperAir's acce
 One UI switches that off whenever an app is force-stopped, so the cover shows a gold warning
 whenever it is off.
 
+## iPhone remote
+
+Your iPhone can be the controller, so the Flip can stay folded in a pocket. The remote has the same
+three tabs as the cover:
+
+- **Touchpad**, with the rail, the click corner and the back corner.
+- **Remote**: the same pad, and pointing the iPhone moves the cursor too. Two more corners take
+  the left edge: the top one puts the cursor in the middle of the glasses, and the bottom one
+  picks up the app under the cursor, then puts it down again.
+- **Apps**: Home, as the cover shows it. Arrange apps and folders, rename folders, search, change
+  the order, read and clear notifications, and change Home's settings, all the way the cover does.
+
+Beside the tabs are **Home**, **Back** and the keyboard. The keyboard types straight into the app
+on the glasses, and it comes up by itself when Home asks for typing. Above the pads is a miniature
+of what is on the glasses, with the focused app in gold. It works like the cover's: tap an app to
+focus it, double-tap it to fill the glasses, drag it to move it, hold and then drag to resize it,
+and drag it off the grid to close it. Tap an empty cell to open Apps.
+
+**To pair**, open **Settings → iPhone remote** on the cover and scan the code with the remote app.
+Both phones need to be on the same Wi-Fi, and the iPhone asks once for access to the local
+network. **New code** on the cover un-pairs any iPhone that scanned the old one.
+
+The code holds a key that only the two phones know. The Flip lets in only an iPhone that proves it
+has the key, and everything after that is encrypted (ChaCha20-Poly1305).
+
+**To install it:** the app isn't on the App Store. Each push builds an unsigned `.ipa`
+(the **ios** workflow in GitHub Actions; download the `SuperAirRemote-unsigned-ipa` artifact).
+Sign and install it with [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/)
+and your Apple ID. With a free Apple ID the signature lasts seven days, then the app needs signing
+again. To build it yourself on a Mac with Xcode:
+
+```bash
+cd ios && brew install xcodegen && xcodegen && open SuperAirRemote.xcodeproj
+```
+
 ## What it needs
 
 - **A Galaxy Z Flip 7.** It is verified on Android 17 with One UI 8.5. Other Android 13+ phones
@@ -188,15 +223,6 @@ SuperAir only ever takes a display whose type is `EXTERNAL`, so it ignores other
 virtual displays.
 
 ## Credits
-
-Built on three earlier projects of its own family:
-
-- **miniMont** — the shell-uid display host and a `docs/` that says plainly which guesses were
-  measured.
-- **Kamui Desktop** — the per-app display, launches that land where they were sent, the parked
-  surface and input injection.
-- **TheHud** — finding the glasses among the phone's screens, the cover-screen design, and its
-  touchpad: the gesture recognizer, acceleration curve, filtering and momentum scrolling.
 
 Weather comes from [Open-Meteo](https://open-meteo.com/).
 

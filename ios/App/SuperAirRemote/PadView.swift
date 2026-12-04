@@ -34,6 +34,8 @@ struct PadView: View {
         model.corners = pad.corners
         model.menuOpen = menuOpen
         model.icons = remote.icons
+        model.home = remote.home
+        model.rounds = remote.rounds
         return model
     }
 
@@ -53,6 +55,8 @@ struct PadView: View {
         case let .mode(new):
             Haptics.tick()
             mode = new
+            // APPS is Home: the glasses show it too, as when the cover's tab is chosen.
+            if new == .apps { remote.send(RemoteWire.action("apps")) }
         case .home:
             Haptics.tick()
             remote.send(RemoteWire.action("home"))
@@ -69,7 +73,11 @@ struct PadView: View {
             pad.stop()
             remote.forget()
         case .apps:
+            // An empty cell of the miniature: Home, on the glasses and here.
             remote.send(RemoteWire.action("apps"))
+            mode = .apps
+        case let .launcher(action):
+            remote.send(RemoteWire.home(action))
         case let .panel(id, action):
             remote.send(RemoteWire.panel(id, action))
         case .openSettings:
@@ -85,6 +93,6 @@ struct PadView: View {
         } else {
             pad.motion.stop()
         }
-        if !model.usable || phase != .active { pad.stop() }
+        if !model.usable || phase != .active || mode == .apps { pad.stop() }
     }
 }

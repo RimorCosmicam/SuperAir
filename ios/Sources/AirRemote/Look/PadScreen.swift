@@ -23,6 +23,11 @@ public struct PadModel {
     public var menuOpen = false
     /// Each app's icon, by package, as the Flip sent them.
     public var icons: [String: CGImage] = [:]
+    /// Home, for the APPS tab, and its round icons by package.
+    public var home = HomeState()
+    public var rounds: [String: CGImage] = [:]
+    /// Fixed for the Mac's pictures; nil keeps Home's clock live.
+    public var now: Date?
 
     public init(link: LinkLook, state: RemoteState = RemoteState(), mode: PointerMode = .touchpad,
                 typing: Bool = false) {
@@ -45,10 +50,12 @@ public enum PadEvent: Sendable {
     /// A tap on an empty cell: Home on the glasses.
     case apps
     case panel(Int64, PanelAction)
+    /// The APPS tab's taps, each the cover's own call on the Flip.
+    case launcher(HomeAction)
 }
 
 /// The remote: SuperAir's cover screen at iPhone size. GLASSES and the desk in miniature at the
-/// top; TOUCHPAD and REMOTE with Home, Back and the keyboard; the pad.
+/// top; TOUCHPAD, REMOTE and APPS with Home, Back and the keyboard; the pad, or Home on APPS.
 public struct PadScreen<TouchLayer: View>: View {
     var model: PadModel
     var still: CGImage?
@@ -65,17 +72,27 @@ public struct PadScreen<TouchLayer: View>: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
-                header
-                Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable) { event in
-                    send(event)
+            // Home takes the whole screen below the tabs: it is a page of its own, as on the glasses.
+            if model.mode != .apps || !model.usable {
+                VStack(spacing: 8) {
+                    header
+                    Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable) { event in
+                        send(event)
+                    }
+                    .frame(height: 96)
                 }
-                .frame(height: 96)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
             tabs
-            pad.frame(maxHeight: .infinity)
+            if model.mode == .apps && model.usable {
+                AppsScreen(home: model.home, rounds: model.rounds, now: model.now,
+                           send: { send(.launcher($0)) }, opened: { send(.mode(.touchpad)) },
+                           remote: { send(.menu(true)) })
+                    .frame(maxHeight: .infinity)
+            } else {
+                pad.frame(maxHeight: .infinity)
+            }
         }
         .background(Color.black)
         .overlay(alignment: .top) { if model.menuOpen { menu } }

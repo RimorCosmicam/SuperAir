@@ -56,7 +56,14 @@ fun FolderIcon(folder: Home.Item.Folder, size: Dp, modifier: Modifier = Modifier
     }
 }
 
-private fun roundBitmap(context: Context, pkg: String): ImageBitmap? = runCatching {
+/** The round icon as PNG, for the iPhone remote's Home. */
+fun roundIconPng(context: Context, pkg: String): ByteArray? = roundRaw(context, pkg)?.let { bitmap ->
+    java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+}
+
+private fun roundBitmap(context: Context, pkg: String): ImageBitmap? = roundRaw(context, pkg)?.asImageBitmap()
+
+private fun roundRaw(context: Context, pkg: String): Bitmap? = runCatching {
     val pm = context.packageManager
     // The app's own icon resource, not the launcher's: Samsung hands out its icons already masked to
     // a squircle, which cannot then be made round. The raw resource is the adaptive icon itself.
@@ -79,5 +86,5 @@ private fun roundBitmap(context: Context, pkg: String): ImageBitmap? = runCatchi
         val inner = drawable.toBitmap(size * 3 / 4, size * 3 / 4)
         canvas.drawBitmap(inner, size * 0.125f, size * 0.125f, null)
     }
-    bitmap.asImageBitmap()
+    bitmap
 }.getOrNull()

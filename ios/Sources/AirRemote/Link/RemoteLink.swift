@@ -224,6 +224,10 @@ public final class RemoteLink {
     public var onState: ((RemoteState) -> Void)?
     /// An app's icon, as PNG, sent once a connection before the first state that names it.
     public var onIcon: ((String, Data) -> Void)?
+    /// Home, whenever it changes on the Flip.
+    public var onHome: ((HomeState) -> Void)?
+    /// A round icon for Home, as PNG, in answer to `RemoteWire.icons`.
+    public var onRound: ((String, Data) -> Void)?
 
     /// Why the Flip has not been reached yet.
     public enum Problem: Equatable, Sendable {
@@ -462,6 +466,13 @@ public final class RemoteLink {
             guard authed, let pkg = o["pkg"] as? String,
                   let png = (o["png"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
             onIcon?(pkg, png)
+        case "home":
+            guard authed else { return }
+            onHome?(HomeState(o))
+        case "round":
+            guard authed, let pkg = o["pkg"] as? String,
+                  let png = (o["png"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
+            onRound?(pkg, png)
         default:
             break
         }

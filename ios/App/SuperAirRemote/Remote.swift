@@ -13,11 +13,16 @@ final class Remote: ObservableObject {
     @Published private(set) var pairing: Pairing?
     /// The open apps' icons, by package, as the Flip sent them.
     @Published private(set) var icons: [String: CGImage] = [:]
+    /// Home as the cover's APPS tab shows it.
+    @Published private(set) var home = HomeState()
+    /// Home's round icons, by package: kept on disk, asked of the Flip once for each new one.
+    @Published private(set) var rounds: [String: CGImage] = [:]
 
     private let link = RemoteLink()
+    /// Packages asked for on this connection, so each is asked for once.
+    private var asked = Set<String>()
 
     init() {
-        link.onStatus = { [weak self] in self?.status = $0 }
         link.onProblem = { [weak self] in self?.problem = $0 }
         link.onState = { [weak self] in self?.state = $0 }
         link.onIcon = { [weak self] pkg, png in
@@ -25,6 +30,20 @@ final class Remote: ObservableObject {
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
             self?.icons[pkg] = image
         }
+        link.onHome = { [weak self] in
+            self?.home = $0
+            self?.askForRounds()
+        }
+        link.onRound = { [weak self] pkg, png in
+            guard let image = Self.image(png) else { return }
+            self?.rounds[pkg] = image
+            RoundCache.save(pkg, png)
+        }
+        link.onStatus = { [weak self] status in
+            self?.status = status
+            if case .connected = status {} else { self?.asked = [] }
+        }
+        rounds = RoundCache.loadAll()
         pairing = PairingStore.load()
     }
 
@@ -46,7 +65,21 @@ final class Remote: ObservableObject {
         PairingStore.save(nil)
         pairing = nil
         state = RemoteState()
+        home = HomeState()
         link.disconnect()
+    }
+
+    /// The round icons Home draws and this phone has not got, asked for in one line.
+    private func askForRounds() {
+        let missing = home.packages.subtracting(rounds.keys).subtracting(asked).filter { !$0.isEmpty }
+        guard !missing.isEmpty else { return }
+        asked.formUnion(missing)
+        link.send(RemoteWire.icons(missing.sorted()))
+    }
+
+    private static func image(_ png: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// iOS takes the socket away in the background; the link is let go and made again on return.
@@ -87,6 +120,38 @@ enum PairingStore {
         q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
+    }
+}
+
+/// Home's round icons on disk, one PNG a package, in Caches: the Flip draws them once.
+enum RoundCache {
+    private static var folder: URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let folder = caches.appendingPathComponent("rounds", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private static func file(_ pkg: String) -> URL? {
+        let name = pkg.replacingOccurrences(of: "/", with: "_")
+        return folder?.appendingPathComponent(name + ".png")
+    }
+
+    static func save(_ pkg: String, _ png: Data) {
+        guard let file = file(pkg) else { return }
+        try? png.write(to: file, options: .atomic)
+    }
+
+    static func loadAll() -> [String: CGImage] {
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        else { return [:] }
+        var all: [String: CGImage] = [:]
+        for file in files where file.pathExtension == "png" {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            all[file.deletingPathExtension().lastPathComponent] = image
+        }
+        return all
     }
 }
 
