@@ -61,13 +61,12 @@ MainActor.assumeIsolated {
     touchpad.railActive = true
     shoot("pad-touchpad", PadScreen(model: touchpad, still: still, send: { _ in }) { Color.clear })
 
-    var remote = PadModel(link: .connected("SM-F766B"), state: desk, mode: .remote)
-    remote.pressed = [.click]
+    let remote = PadModel(link: .connected("SM-F766B"), state: desk, mode: .remote)
     shoot("pad-remote", PadScreen(model: remote, still: still, send: { _ in }) { Color.clear })
 
     var carrying = remote
     carrying.state.carrying = true
-    carrying.pressed = []
+    carrying.corners = [.click]
     shoot("pad-remote-carrying", PadScreen(model: carrying, still: still, send: { _ in }) { Color.clear })
 
     let looking = PadModel(link: .looking(title: "Looking for the Flip",

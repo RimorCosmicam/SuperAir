@@ -7,7 +7,6 @@ struct PadView: View {
     @EnvironmentObject private var remote: Remote
     @Environment(\.scenePhase) private var phase
     @StateObject private var pad = PadInput()
-    @StateObject private var buttons = RemoteButtons()
     @AppStorage("mode") private var mode: PointerMode = .touchpad
     @State private var typing = false
     @State private var menuOpen = false
@@ -19,7 +18,6 @@ struct PadView: View {
         .background(KeyboardProxy(active: $typing, send: remote.send).frame(width: 1, height: 1).opacity(0))
         .onAppear {
             pad.attach(remote)
-            buttons.attach(remote)
             updateMotion()
         }
         .onChange(of: mode) { _, _ in updateMotion() }
@@ -27,15 +25,13 @@ struct PadView: View {
         .onChange(of: model.usable) { _, _ in updateMotion() }
         // Home asks for typing (search, a folder's name): the keyboard comes up by itself.
         .onChange(of: remote.state.typing) { _, now in typing = now }
-        .onDisappear { buttons.stop() }
+        .onDisappear { pad.stop() }
     }
 
     private var model: PadModel {
         var model = PadModel(link: link, state: remote.state, mode: mode, typing: typing)
         model.railActive = pad.railActive
-        model.clickPressed = pad.cornerPressed
-        model.backPressed = pad.backPressed
-        model.pressed = buttons.pressed
+        model.corners = pad.corners
         model.menuOpen = menuOpen
         return model
     }
@@ -69,21 +65,21 @@ struct PadView: View {
             menuOpen = open
         case .forget:
             menuOpen = false
-            buttons.stop()
+            pad.stop()
             remote.forget()
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-        case let .zone(zone, phase, y):
-            buttons.touch(zone, phase, y: y)
         }
     }
 
     /// The gyroscope runs only while it is pointing the cursor.
     private func updateMotion() {
+        pad.remoteMode = mode == .remote
         if mode == .remote, model.usable, phase == .active {
-            buttons.motion.start()
+            pad.motion.start()
         } else {
-            buttons.stop()
+            pad.motion.stop()
         }
+        if !model.usable || phase != .active { pad.stop() }
     }
 }

@@ -7,10 +7,6 @@ public enum LinkLook: Equatable, Sendable {
     case looking(title: String, detail: String, canOpenSettings: Bool)
 }
 
-/// The Remote pad's zones, as on the cover.
-public enum RemoteZone: Hashable, CaseIterable, Sendable { case click, scroll, right, centre, move }
-public enum ZonePhase: Sendable { case began, moved, ended }
-
 /// What the screen shows. Everything is a value: the app fills it from the link, and the Mac's
 /// pictures of the screens fill it by hand.
 public struct PadModel {
@@ -19,9 +15,8 @@ public struct PadModel {
     public var mode: PointerMode
     public var typing: Bool
     public var railActive = false
-    public var clickPressed = false
-    public var backPressed = false
-    public var pressed: Set<RemoteZone> = []
+    /// The corners under a thumb.
+    public var corners: Set<PadCorner> = []
     public var menuOpen = false
 
     public init(link: LinkLook, state: RemoteState = RemoteState(), mode: PointerMode = .touchpad,
@@ -42,7 +37,6 @@ public enum PadEvent: Sendable {
     case home, back, keyboard
     case menu(Bool)
     case forget, openSettings
-    case zone(RemoteZone, ZonePhase, CGFloat)
 }
 
 /// The remote: SuperAir's cover screen at iPhone size. GLASSES and the desk in miniature at the
@@ -145,29 +139,23 @@ public struct PadScreen<TouchLayer: View>: View {
 
     // ------------------------------------------------------------------ the pad
 
-    @ViewBuilder private var pad: some View {
-        if model.usable && model.mode == .remote {
-            RemoteTiles(pressed: model.pressed, carrying: model.state.carrying, still: still) { zone, phase, y in
-                send(.zone(zone, phase, y))
+    /// One surface for both: REMOTE is the touchpad too (a tap clicks, a finger moves the cursor),
+    /// and pointing the phone moves it as well. Its two extra corners, CENTRE and MOVE, take the
+    /// left edge's ends, and the rail runs between them.
+    private var pad: some View {
+        ZStack {
+            Halftone(still: still)
+            if model.usable {
+                EdgeControls(railActive: model.railActive, pressed: model.corners,
+                             leftCorners: model.mode == .remote, carrying: model.state.carrying)
+                touchLayer
+            } else {
+                note
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
-            .padding(.bottom, 10)
-        } else {
-            ZStack {
-                Halftone(still: still)
-                if model.usable {
-                    EdgeControls(railActive: model.railActive, clickPressed: model.clickPressed,
-                                 backPressed: model.backPressed)
-                    touchLayer
-                } else {
-                    note
-                }
-            }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: model.typing ? 18 : 40,
-                                              bottomTrailingRadius: model.typing ? 18 : 40, topTrailingRadius: 0,
-                                              style: .continuous))
         }
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: model.typing ? 18 : 40,
+                                          bottomTrailingRadius: model.typing ? 18 : 40, topTrailingRadius: 0,
+                                          style: .continuous))
     }
 
     /// What stands between the pad and working: the Flip not answering, or no glasses on it.
@@ -265,88 +253,5 @@ public struct Miniature: View {
                 .padding(.horizontal, 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-}
-
-/// Point the phone and the cursor follows: the big card clicks (held, it drags), the strip
-/// scrolls, RIGHT right-clicks, CENTRE puts the cursor in the middle, and MOVE picks up the app
-/// under the cursor until it is pressed again. The cover's Remote, card for card.
-public struct RemoteTiles: View {
-    var pressed: Set<RemoteZone>
-    var carrying: Bool
-    var still: CGImage?
-    var touch: (RemoteZone, ZonePhase, CGFloat) -> Void
-
-    public init(pressed: Set<RemoteZone>, carrying: Bool, still: CGImage? = nil,
-                touch: @escaping (RemoteZone, ZonePhase, CGFloat) -> Void) {
-        self.pressed = pressed
-        self.carrying = carrying
-        self.still = still
-        self.touch = touch
-    }
-
-    public var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                card(.click) {
-                    Halftone(still: still)
-                    VStack(spacing: 2) {
-                        Caps("Click", size: 16, tracking: 3)
-                        Detail("Point the phone · hold to drag", size: 11)
-                    }
-                }
-                VStack(spacing: 8) {
-                    card(.scroll) {
-                        VStack {
-                            Image(systemName: "chevron.up")
-                            Spacer()
-                            Caps("Scroll", size: 10, tracking: 2, color: Look.inkDim)
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                        }
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Look.inkFaint)
-                        .padding(.vertical, 14)
-                    }
-                    card(.right) { Caps("Right", size: 10, tracking: 2, color: Look.inkDim) }
-                        .frame(height: 80)
-                }
-                .frame(width: 80)
-            }
-            HStack(spacing: 8) {
-                card(.centre) { labelled("scope", "Centre", Look.ink) }
-                card(.move, fill: carrying ? Look.accent : Look.card) {
-                    labelled("arrow.up.and.down.and.arrow.left.and.right", carrying ? "Drop" : "Move",
-                             carrying ? .black : Look.ink)
-                }
-            }
-            .frame(height: 64)
-        }
-    }
-
-    private func labelled(_ symbol: String, _ title: String, _ color: Color) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .bold))
-            Caps(title, size: 12, tracking: 2.5, color: color)
-        }
-        .foregroundStyle(color)
-    }
-
-    private func card<Content: View>(_ zone: RemoteZone, fill: Color = Look.card,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let down = pressed.contains(zone)
-        return ZStack {
-            shape.fill(fill)
-            content()
-            // Pressed lightens for the length of the press, and that is all: feedback, not state.
-            shape.fill(Color.white.opacity(down ? 0.1 : 0))
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Look.edge, lineWidth: 1))
-        .contentShape(shape)
-        .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { value in touch(zone, pressed.contains(zone) ? .moved : .began, value.location.y) }
-            .onEnded { value in touch(zone, .ended, value.location.y) })
     }
 }
