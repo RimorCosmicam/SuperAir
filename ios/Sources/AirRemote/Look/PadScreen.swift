@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Where the link stands, as the pad shows it.
 public enum LinkLook: Equatable, Sendable {
@@ -18,6 +21,8 @@ public struct PadModel {
     /// The corners under a thumb.
     public var corners: Set<PadCorner> = []
     public var menuOpen = false
+    /// Each app's icon, by package, as the Flip sent them.
+    public var icons: [String: CGImage] = [:]
 
     public init(link: LinkLook, state: RemoteState = RemoteState(), mode: PointerMode = .touchpad,
                 typing: Bool = false) {
@@ -37,6 +42,9 @@ public enum PadEvent: Sendable {
     case home, back, keyboard
     case menu(Bool)
     case forget, openSettings
+    /// A tap on an empty cell: Home on the glasses.
+    case apps
+    case panel(Int64, PanelAction)
 }
 
 /// The remote: SuperAir's cover screen at iPhone size. GLASSES and the desk in miniature at the
@@ -59,7 +67,10 @@ public struct PadScreen<TouchLayer: View>: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 header
-                Miniature(apps: model.state.apps).frame(height: 96)
+                Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable) { event in
+                    send(event)
+                }
+                .frame(height: 96)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -212,46 +223,231 @@ public struct PadScreen<TouchLayer: View>: View {
     }
 }
 
-/// The desk, small: SuperAir's 6x3 grid, with each open app as a chip in its cells. The bar along
-/// a chip's top is gold on the focused app.
+/// The desk, small: SuperAir's 6x3 grid, with each open app as a chip in its cells, worked as on
+/// the cover. On an app: a tap focuses it, a second tap makes it fill the glasses (or puts it
+/// back), a quick drag moves it, a hold and then a drag sizes it (its top-left corner stays, the
+/// finger is the far corner), and a drag off the grid closes it. On an empty cell, a tap is Home.
 public struct Miniature: View {
     public static let columns = 6
     public static let rows = 3
-    var apps: [RemoteState.App]
+    static let gap: CGFloat = 4
+    /// Held this long without moving, a drag sizes instead of moving.
+    static let holdTime: TimeInterval = 0.38
+    /// A second tap this soon on the same app is a double tap.
+    static let doubleTime: TimeInterval = 0.26
 
-    public init(apps: [RemoteState.App]) { self.apps = apps }
+    var apps: [RemoteState.App]
+    var icons: [String: CGImage]
+    var enabled: Bool
+    var send: (PadEvent) -> Void
+
+    public init(apps: [RemoteState.App], icons: [String: CGImage] = [:], enabled: Bool = true,
+                send: @escaping (PadEvent) -> Void = { _ in }) {
+        self.apps = apps
+        self.icons = icons
+        self.enabled = enabled
+        self.send = send
+    }
+
+    private enum Mode { case undecided, moving, sizing }
+
+    private struct Press {
+        var start: Date
+        var at: CGPoint
+        var app: RemoteState.App?
+        var grab: (c: Int, r: Int)
+        var mode: Mode = .undecided
+        var closing = false
+        var last: PanelAction?
+    }
+
+    @State private var press: Press?
+    @State private var lastTap: (id: Int64, at: Date)?
+    @State private var pendingFocus: Task<Void, Never>?
+    @State private var hint: String?
 
     public var body: some View {
         GeometryReader { geo in
-            let gap: CGFloat = 4
-            let cw = (geo.size.width - gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
-            let ch = (geo.size.height - gap * CGFloat(Self.rows - 1)) / CGFloat(Self.rows)
+            let cw = (geo.size.width - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+            let ch = (geo.size.height - Self.gap * CGFloat(Self.rows - 1)) / CGFloat(Self.rows)
             ZStack(alignment: .topLeading) {
                 ForEach(0..<Self.columns * Self.rows, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.edge, lineWidth: 1)
                         .frame(width: cw, height: ch)
-                        .offset(x: CGFloat(i % Self.columns) * (cw + gap), y: CGFloat(i / Self.columns) * (ch + gap))
+                        .offset(x: CGFloat(i % Self.columns) * (cw + Self.gap), y: CGFloat(i / Self.columns) * (ch + Self.gap))
                 }
                 ForEach(apps) { app in
                     chip(app)
-                        .frame(width: cw * CGFloat(app.w) + gap * CGFloat(app.w - 1),
-                               height: ch * CGFloat(app.h) + gap * CGFloat(app.h - 1))
-                        .offset(x: CGFloat(app.x) * (cw + gap), y: CGFloat(app.y) * (ch + gap))
+                        .frame(width: cw * CGFloat(app.w) + Self.gap * CGFloat(app.w - 1),
+                               height: ch * CGFloat(app.h) + Self.gap * CGFloat(app.h - 1))
+                        .offset(x: CGFloat(app.x) * (cw + Self.gap), y: CGFloat(app.y) * (ch + Self.gap))
+                }
+                if let hint {
+                    Caps(hint, size: 12, tracking: 2, color: press?.closing == true ? Self.closeRed : Look.accent)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.85)))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .allowsHitTesting(false)
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { changed($0, size: geo.size, cell: CGSize(width: cw + Self.gap, height: ch + Self.gap)) }
+                .onEnded { _ in ended() })
+            .allowsHitTesting(enabled)
         }
     }
 
+    static let closeRed = Color(red: 0xEF / 255, green: 0x6A / 255, blue: 0x5A / 255)
+
     private func chip(_ app: RemoteState.App) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return ZStack(alignment: .top) {
-            shape.fill(Look.chip)
-            shape.strokeBorder(app.focused ? Look.accent : Look.edge, lineWidth: 1)
+        let lifted = press?.app?.id == app.id && press?.mode != .undecided
+        let doomed = lifted && press?.closing == true
+        return ZStack {
+            shape.fill(doomed ? Color(red: 0x3A / 255, green: 0x17 / 255, blue: 0x14 / 255) : Look.chip)
+            shape.strokeBorder(doomed ? Self.closeRed : app.focused || lifted ? Look.accent : Look.edge,
+                               lineWidth: lifted ? 2 : 1)
+            // The bar along the top, as TheHud marks what is on the glasses.
             Capsule().fill(app.focused ? Look.accent : Look.inkFaint).frame(height: 2.5).padding(.horizontal, 6)
-            Caps(app.label, size: 8.5, tracking: 1, color: app.focused ? Look.ink : Look.inkDim)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxHeight: .infinity, alignment: .top)
+            if let icon = icons[app.pkg] {
+                Image(decorative: icon, scale: 1).resizable().interpolation(.high)
+                    .frame(width: app.h > 1 ? 28 : 20, height: app.h > 1 ? 28 : 20)
+            } else {
+                Circle().fill(Color(white: 0x2A / 255)).frame(width: app.h > 1 ? 28 : 20, height: app.h > 1 ? 28 : 20)
+            }
+            if app.full {
+                Caps("Full", size: 8, tracking: 1.5, color: Look.accent)
+                    .padding(.top, 6).padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+            if app.w > 1 {
+                Caps(app.label, size: 8.5, tracking: 1, color: app.focused ? Look.ink : Look.inkDim)
+                    .padding(.horizontal, 6).padding(.bottom, 4)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
         }
+        .opacity(doomed ? 0.45 : 1)
+    }
+
+    private func cell(_ p: CGPoint, _ step: CGSize) -> (c: Int, r: Int) {
+        (min(max(Int(p.x / step.width), 0), Self.columns - 1), min(max(Int(p.y / step.height), 0), Self.rows - 1))
+    }
+
+    private func app(at c: Int, _ r: Int) -> RemoteState.App? {
+        apps.last { c >= $0.x && c < $0.x + $0.w && r >= $0.y && r < $0.y + $0.h }
+    }
+
+    private func changed(_ value: DragGesture.Value, size: CGSize, cell step: CGSize) {
+        guard var p = press else {
+            let (c, r) = cell(value.startLocation, step)
+            let under = app(at: c, r)
+            press = Press(start: Date(), at: value.startLocation, app: under,
+                          grab: (c - (under?.x ?? c), r - (under?.y ?? r)))
+            // Held still past the hold time: it lifts to be sized, with a thud under the thumb.
+            let started = press?.start
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.holdTime))
+                guard var p = press, p.start == started, p.mode == .undecided, let app = p.app else { return }
+                p.mode = .sizing
+                p.last = .size(columns: app.w, rows: app.h)
+                press = p
+                Haptic.thud()
+                send(.panel(app.id, .focus))
+                hint = "\(app.w) × \(app.h)"
+            }
+            return
+        }
+        let travel = abs(value.location.x - p.at.x) + abs(value.location.y - p.at.y)
+        if p.mode == .undecided {
+            guard travel > 8, let app = p.app else { return }
+            p.mode = .moving
+            p.last = .place(column: app.x, row: app.y)
+            Haptic.thud()
+            send(.panel(app.id, .focus))
+        }
+        guard let app = p.app else { return }
+        let (c, r) = cell(value.location, step)
+        switch p.mode {
+        case .sizing:
+            let w = min(max(c - app.x + 1, 1), Self.columns - app.x)
+            let h = min(max(r - app.y + 1, 1), Self.rows - app.y)
+            if p.last != .size(columns: w, rows: h) {
+                p.last = .size(columns: w, rows: h)
+                Haptic.tick()
+                send(.panel(app.id, .size(columns: w, rows: h)))
+            }
+            hint = "\(w) × \(h)"
+        case .moving:
+            let outside: CGFloat = 22
+            let at = value.location
+            let off = at.x < -outside || at.y < -outside || at.x > size.width + outside || at.y > size.height + outside
+            if off != p.closing { p.closing = off; Haptic.tick() }
+            hint = off ? "Release to close" : nil
+            if !off {
+                let column = min(max(c - p.grab.c, 0), Self.columns - app.w)
+                let row = min(max(r - p.grab.r, 0), Self.rows - app.h)
+                if p.last != .place(column: column, row: row) {
+                    p.last = .place(column: column, row: row)
+                    Haptic.tick()
+                    send(.panel(app.id, .place(column: column, row: row)))
+                }
+            }
+        case .undecided:
+            break
+        }
+        press = p
+    }
+
+    private func ended() {
+        guard let p = press else { return }
+        press = nil
+        hint = nil
+        switch p.mode {
+        case .undecided:
+            Haptic.tick()
+            guard let app = p.app else {
+                send(.apps)
+                return
+            }
+            // A second tap soon after, on the same app: fullscreen on the glasses, or back.
+            if let last = lastTap, last.id == app.id, Date().timeIntervalSince(last.at) < Self.doubleTime {
+                pendingFocus?.cancel()
+                lastTap = nil
+                Haptic.thud()
+                send(.panel(app.id, .full))
+                return
+            }
+            lastTap = (app.id, Date())
+            pendingFocus?.cancel()
+            pendingFocus = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.doubleTime))
+                guard !Task.isCancelled else { return }
+                send(.panel(app.id, .focus))
+            }
+        case .moving where p.closing:
+            if let app = p.app {
+                Haptic.thud()
+                send(.panel(app.id, .close))
+            }
+        default:
+            break
+        }
+    }
+}
+
+/// The phone's taps under the thumb. Nothing on a Mac.
+enum Haptic {
+    static func tick() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+    }
+
+    static func thud() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
     }
 }

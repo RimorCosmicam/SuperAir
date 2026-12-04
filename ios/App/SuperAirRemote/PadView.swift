@@ -33,6 +33,7 @@ struct PadView: View {
         model.railActive = pad.railActive
         model.corners = pad.corners
         model.menuOpen = menuOpen
+        model.icons = remote.icons
         return model
     }
 
@@ -67,6 +68,10 @@ struct PadView: View {
             menuOpen = false
             pad.stop()
             remote.forget()
+        case .apps:
+            remote.send(RemoteWire.action("apps"))
+        case let .panel(id, action):
+            remote.send(RemoteWire.panel(id, action))
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }

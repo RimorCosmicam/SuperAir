@@ -11,6 +11,7 @@ import dev.superair.hud.touchpad.PhysicsMomentumScroller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import androidx.core.graphics.drawable.toBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -42,6 +43,7 @@ object RemoteInput {
                 "delete" -> Pointer.key(KeyEvent.KEYCODE_DEL)
             }
             "action" -> action(o.optString("a"))
+            "panel" -> panel(o)
         }
         stateChanged()
     }
@@ -76,13 +78,32 @@ object RemoteInput {
                 Air.launcherOpen = false; Home.endSearch(); Home.settingsOpen = false; Home.openFolder = null
             } else Air.launcherOpen = true
             "back" -> Air.focused?.takeIf { it.remoteId >= 0 }?.let { runCatching { Air.host?.back(it.remoteId) } }
+            // A tap on an empty cell of the miniature: Home, to open an app there.
+            "apps" -> Air.launcherOpen = true
             // Remote's MOVE: pick up the app under the cursor, and put it down again.
             "move" -> if (Pointer.carrying != null) Pointer.drop() else Pointer.grab()
         }
     }
 
+    /**
+     * The miniature, worked from the iPhone exactly as from the cover: a tap focuses (and ends a
+     * fullscreen), a double tap toggles fullscreen, a drag places, a hold-drag sizes, and a drag
+     * off the grid closes. The iPhone names the panel by the key it was sent in the state.
+     */
+    private fun panel(o: JSONObject) {
+        val panel = Air.panels.firstOrNull { it.key == o.optLong("id", -1) } ?: return
+        when (o.optString("a")) {
+            "focus" -> { if (Air.fullscreen != null) Air.fullscreen = null; Air.focus(panel) }
+            "full" -> Air.toggleFullscreen(panel)
+            "close" -> Air.close(panel)
+            "place" -> Air.place(panel, panel.place.copy(column = o.optInt("c"), row = o.optInt("r")))
+            "size" -> Air.resizeTo(panel, o.optInt("w", 1).coerceAtLeast(1), o.optInt("h", 1).coerceAtLeast(1))
+        }
+    }
+
     fun connected() {
         held = false
+        iconsSent.clear()
         watch()
     }
 
@@ -115,8 +136,12 @@ object RemoteInput {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { stateChanged() }; return }
         if (RemoteServer.peer == null) return
         val apps = JSONArray()
-        for (p in Air.panels) apps.put(JSONObject().put("label", p.app.label).put("focused", Air.focused == p)
-            .put("x", p.place.column).put("y", p.place.row).put("w", p.place.spanX).put("h", p.place.spanY))
+        for (p in Air.panels) {
+            sendIcon(p.app.pkg)
+            apps.put(JSONObject().put("id", p.key).put("label", p.app.label).put("pkg", p.app.pkg)
+                .put("focused", Air.focused == p).put("full", Air.fullscreen == p)
+                .put("x", p.place.column).put("y", p.place.row).put("w", p.place.spanX).put("h", p.place.spanY))
+        }
         val state = JSONObject().put("t", "state")
             .put("glasses", GlassesPresenter.attached)
             .put("home", Air.launcherOpen)
@@ -127,6 +152,21 @@ object RemoteInput {
         if (text == last) return
         last = text
         RemoteServer.send(state)
+    }
+
+    private val iconsSent = HashSet<String>()
+
+    /** Each app's icon goes across once a connection, before the first state that names it. */
+    private fun sendIcon(pkg: String) {
+        if (!iconsSent.add(pkg)) return
+        val context = RemoteServer.context ?: return
+        val png = runCatching {
+            val bitmap = context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
+            java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                .toByteArray()
+        }.getOrNull() ?: return
+        RemoteServer.send(JSONObject().put("t", "icon").put("pkg", pkg)
+            .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)))
     }
 
     /**

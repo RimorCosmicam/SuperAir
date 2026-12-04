@@ -37,9 +37,9 @@ struct Phone<Content: View>: View {
 let desk = {
     var s = RemoteState()
     s.glasses = true
-    s.apps = [RemoteState.App(label: "The Bazaar", focused: false, x: 0, y: 0, w: 2, h: 2),
-              RemoteState.App(label: "iFood", focused: true, x: 2, y: 0, w: 2, h: 3),
-              RemoteState.App(label: "YouTube", x: 4, y: 0, w: 2, h: 1)]
+    s.apps = [RemoteState.App(id: 1, label: "The Bazaar", pkg: "bazaar", x: 0, y: 0, w: 2, h: 2),
+              RemoteState.App(id: 2, label: "iFood", pkg: "ifood", focused: true, full: true, x: 2, y: 0, w: 2, h: 3),
+              RemoteState.App(id: 3, label: "YouTube", pkg: "youtube", x: 4, y: 0, w: 2, h: 1)]
     return s
 }()
 

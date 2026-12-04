@@ -105,14 +105,22 @@ public struct Sealer: Sendable {
 /// The Flip, as the iPhone draws it.
 public struct RemoteState: Equatable, Sendable {
     public struct App: Equatable, Sendable, Identifiable {
+        /// The Flip's key for the panel: what a panel action names.
+        public var id: Int64
         public var label: String
+        public var pkg: String
         public var focused: Bool
+        /// Filling the whole glasses; its cells are kept for when it comes back.
+        public var full: Bool
         public var x: Int, y: Int, w: Int, h: Int
-        public var id: String { "\(label)@\(x),\(y)" }
 
-        public init(label: String, focused: Bool = false, x: Int, y: Int, w: Int = 1, h: Int = 1) {
+        public init(id: Int64 = 0, label: String, pkg: String = "", focused: Bool = false, full: Bool = false,
+                    x: Int, y: Int, w: Int = 1, h: Int = 1) {
+            self.id = id
             self.label = label
+            self.pkg = pkg
             self.focused = focused
+            self.full = full
             self.x = x
             self.y = y
             self.w = w
@@ -134,10 +142,19 @@ public struct RemoteState: Equatable, Sendable {
         carrying = o["carrying"] as? Bool ?? false
         typing = o["typing"] as? Bool ?? false
         apps = (o["apps"] as? [[String: Any]] ?? []).map {
-            App(label: $0["label"] as? String ?? "", focused: $0["focused"] as? Bool ?? false,
+            App(id: ($0["id"] as? NSNumber)?.int64Value ?? 0, label: $0["label"] as? String ?? "",
+                pkg: $0["pkg"] as? String ?? "", focused: $0["focused"] as? Bool ?? false,
+                full: $0["full"] as? Bool ?? false,
                 x: $0["x"] as? Int ?? 0, y: $0["y"] as? Int ?? 0, w: $0["w"] as? Int ?? 1, h: $0["h"] as? Int ?? 1)
         }
     }
+}
+
+/// What the miniature does to an app on the glasses, as the cover's does.
+public enum PanelAction: Equatable, Sendable {
+    case focus, full, close
+    case place(column: Int, row: Int)
+    case size(columns: Int, rows: Int)
 }
 
 /// The messages to the Flip, as plain JSON objects.
@@ -171,6 +188,19 @@ public enum RemoteWire {
     /// home, back, move (pick up the app under the cursor, or put it down).
     public static func action(_ a: String) -> [String: Any] { ["t": "action", "a": a] }
 
+    /// The miniature's gestures, on the panel the state named.
+    public static func panel(_ id: Int64, _ action: PanelAction) -> [String: Any] {
+        var o: [String: Any] = ["t": "panel", "id": id]
+        switch action {
+        case .focus: o["a"] = "focus"
+        case .full: o["a"] = "full"
+        case .close: o["a"] = "close"
+        case let .place(c, r): o["a"] = "place"; o["c"] = c; o["r"] = r
+        case let .size(w, h): o["a"] = "size"; o["w"] = w; o["h"] = h
+        }
+        return o
+    }
+
     static func json(_ object: [String: Any]) -> Data? { try? JSONSerialization.data(withJSONObject: object) }
 }
 
@@ -192,6 +222,8 @@ public final class RemoteLink {
     }
     public var onStatus: ((Status) -> Void)?
     public var onState: ((RemoteState) -> Void)?
+    /// An app's icon, as PNG, sent once a connection before the first state that names it.
+    public var onIcon: ((String, Data) -> Void)?
 
     /// Why the Flip has not been reached yet.
     public enum Problem: Equatable, Sendable {
@@ -426,6 +458,10 @@ public final class RemoteLink {
         case "state":
             guard authed else { return }
             onState?(RemoteState(o))
+        case "icon":
+            guard authed, let pkg = o["pkg"] as? String,
+                  let png = (o["png"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
+            onIcon?(pkg, png)
         default:
             break
         }

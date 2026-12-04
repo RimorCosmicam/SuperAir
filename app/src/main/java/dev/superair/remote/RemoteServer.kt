@@ -58,6 +58,9 @@ object RemoteServer {
     @Volatile private var channel: Channel? = null
     private var registration: NsdManager.RegistrationListener? = null
 
+    /** The app's context, once `init` has run. */
+    val context: Context? get() = if (::app.isInitialized) app else null
+
     fun init(context: Context) {
         if (!::app.isInitialized) app = context.applicationContext
     }

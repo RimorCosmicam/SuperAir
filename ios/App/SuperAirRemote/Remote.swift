@@ -1,5 +1,6 @@
 import SwiftUI
 import Security
+import ImageIO
 import AirRemote
 
 /// The app's one piece of state: the Flip it is paired with, the link to it, and what the Flip
@@ -10,6 +11,8 @@ final class Remote: ObservableObject {
     @Published private(set) var problem: RemoteLink.Problem?
     @Published private(set) var state = RemoteState()
     @Published private(set) var pairing: Pairing?
+    /// The open apps' icons, by package, as the Flip sent them.
+    @Published private(set) var icons: [String: CGImage] = [:]
 
     private let link = RemoteLink()
 
@@ -17,6 +20,11 @@ final class Remote: ObservableObject {
         link.onStatus = { [weak self] in self?.status = $0 }
         link.onProblem = { [weak self] in self?.problem = $0 }
         link.onState = { [weak self] in self?.state = $0 }
+        link.onIcon = { [weak self] pkg, png in
+            guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+            self?.icons[pkg] = image
+        }
         pairing = PairingStore.load()
     }
 
