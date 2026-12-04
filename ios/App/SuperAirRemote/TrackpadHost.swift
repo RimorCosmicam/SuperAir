@@ -9,6 +9,7 @@ final class PadInput: ObservableObject {
     /// The click corner, held: lit on screen, and the Flip's button is down.
     @Published var cornerPressed = false
     @Published var railActive = false
+    @Published var backPressed = false
 
     let recognizer: GestureRecognizer
     private let rail = ScrollRail()
@@ -78,18 +79,11 @@ struct TrackpadTouchHost: UIViewRepresentable {
     func updateUIView(_ view: TouchCaptureView, context: Context) {}
 }
 
-/// The zones' sizes, shared with the drawing so what is lit is what is touched.
-enum PadLayout {
-    static let railWidth: CGFloat = 64
-    static let cornerBox: CGFloat = 112
-}
-
 final class TouchCaptureView: UIView {
     var bridge: UIKitTouchBridge?
     weak var input: PadInput?
 
-    /// Further than this and a press on the back corner was a drag that started there.
-    private let cornerSlop: CGFloat = 24
+    private let cornerSlop = EdgeMetrics.slop
 
     private var padTouches: Set<ObjectIdentifier> = []
     private var railTouch: ObjectIdentifier?
@@ -108,11 +102,11 @@ final class TouchCaptureView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let box = PadLayout.cornerBox
+        let box = EdgeMetrics.corner
         for touch in touches {
             let point = touch.location(in: self)
             let id = ObjectIdentifier(touch)
-            if point.x < PadLayout.railWidth, railTouch == nil {
+            if point.x < EdgeMetrics.railHit, railTouch == nil {
                 railTouch = id
                 input?.railBegan(at: point.y)
             } else if point.x > bounds.width - box, point.y < box, clickTouch == nil {
@@ -120,6 +114,7 @@ final class TouchCaptureView: UIView {
                 input?.corner(down: true)
             } else if point.x > bounds.width - box, point.y > bounds.height - box, backTouch == nil {
                 backTouch = (id, point, false)
+                input?.backPressed = true
             } else {
                 padTouches.insert(id)
             }
@@ -137,6 +132,7 @@ final class TouchCaptureView: UIView {
                       hypot(point.x - back.start.x, point.y - back.start.y) > cornerSlop {
                 back.moved = true
                 backTouch = back
+                input?.backPressed = false
             }
         }
         bridge?.moved(touches, with: event, in: self)
@@ -163,45 +159,11 @@ final class TouchCaptureView: UIView {
                 input?.corner(down: false)
             } else if let back = backTouch, back.id == id {
                 backTouch = nil
+                input?.backPressed = false
                 if tapped && !back.moved { input?.backTapped() }
             } else {
                 padTouches.remove(id)
             }
-        }
-    }
-}
-
-/// What the touchpad looks like: a dark card with the rail and the two corners marked.
-struct TrackpadSurface: View {
-    @ObservedObject var input: PadInput
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 24).fill(Theme.card)
-            HStack(spacing: 0) {
-                ZStack {
-                    Rectangle().fill(Color.white.opacity(input.railActive ? 0.1 : 0.04))
-                    Caps("Scroll", size: 9, color: Theme.inkFaint).rotationEffect(.degrees(-90)).fixedSize()
-                }
-                .frame(width: PadLayout.railWidth)
-                Spacer()
-                VStack(spacing: 0) {
-                    ZStack {
-                        Rectangle().fill(input.cornerPressed ? Theme.accent.opacity(0.35) : Color.white.opacity(0.04))
-                        Caps("Click", size: 9, color: input.cornerPressed ? Theme.accent : Theme.inkFaint)
-                    }
-                    .frame(width: PadLayout.cornerBox, height: PadLayout.cornerBox)
-                    Spacer()
-                    ZStack {
-                        Rectangle().fill(Color.white.opacity(0.04))
-                        Caps("Back", size: 9, color: Theme.inkFaint)
-                    }
-                    .frame(width: PadLayout.cornerBox, height: PadLayout.cornerBox)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            RoundedRectangle(cornerRadius: 24).stroke(Theme.edge, lineWidth: 1)
-            TrackpadTouchHost(input: input)
         }
     }
 }

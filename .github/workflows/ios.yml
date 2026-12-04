@@ -26,6 +26,15 @@ jobs:
       - name: Test
         run: .build/release/remotetests
 
+      # The app's screens, drawn by the same views the app uses.
+      - name: Screens
+        run: .build/release/remoteshot out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperAirRemote-screens
+          path: ios/out/*.png
+
   app:
     runs-on: macos-latest
     steps:
@@ -86,7 +95,7 @@ jobs:
           plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$PLIST" \
             || { echo "::error::no app icon in Info.plist"; plutil -p "$PLIST"; exit 1; }
           test -f Payload/SuperAirRemote.app/Assets.car || { echo "::error::Assets.car missing"; exit 1; }
-          ls Payload/SuperAirRemote.app/*.ttf || { echo "::error::fonts missing"; exit 1; }
+          find Payload/SuperAirRemote.app -name poppins_black.ttf | grep -q . || { echo "::error::fonts missing"; exit 1; }
           echo "ok  icon and fonts"
 
       - uses: actions/upload-artifact@v4

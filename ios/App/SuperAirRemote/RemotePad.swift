@@ -45,16 +45,17 @@ final class RemoteMotion {
     }
 }
 
-/// Remote's buttons, as on the cover: point the iPhone to aim, and press.
+/// Remote's cards, doing what the cover's do: CLICK is the button (down while held, so pointing
+/// drags), the strip scrolls a notch every twenty points, RIGHT right-clicks when let go, CENTRE
+/// and MOVE act as they are pressed. Each press holds the cursor still for a moment, because the
+/// thumb shakes the phone and the click should land where it was aimed.
 @MainActor
 final class RemoteButtons: ObservableObject {
-    enum Zone: Hashable { case click, scroll, right, centre, move }
-
-    @Published private(set) var pressed: Set<Zone> = []
+    @Published private(set) var pressed: Set<RemoteZone> = []
     let motion = RemoteMotion()
-    private let rail = ScrollRail()
-    private var dragTimer: Timer?
-    private var dragging = false
+    private var scrollY: CGFloat = 0
+    private var carry: CGFloat = 0
+    private var buttonDown = false
     private weak var remote: Remote?
 
     init() {
@@ -63,113 +64,73 @@ final class RemoteButtons: ObservableObject {
 
     func attach(_ remote: Remote) { self.remote = remote }
 
-    func began(_ zone: Zone, at y: CGFloat) {
-        guard !pressed.contains(zone) else { return }
+    func touch(_ zone: RemoteZone, _ phase: ZonePhase, y: CGFloat) {
+        switch phase {
+        case .began where pressed.contains(zone), .moved: moved(zone, y)
+        case .began: began(zone, y)
+        case .ended: ended(zone)
+        }
+    }
+
+    private func began(_ zone: RemoteZone, _ y: CGFloat) {
         pressed.insert(zone)
         Haptics.tick()
         switch zone {
         case .click:
-            // A press is a click; held, it becomes the button down, and pointing drags.
             motion.hold(for: 0.18)
-            dragTimer?.invalidate()
-            dragTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.pressed.contains(.click) else { return }
-                    self.dragging = true
-                    self.motion.release()
-                    Haptics.thud()
-                    self.send(RemoteWire.button(down: true))
-                }
-            }
+            buttonDown = true
+            send(RemoteWire.button(down: true))
         case .scroll:
             // Still while scrolling: the page moves, not the cursor.
             motion.hold(for: 600)
-            rail.begin(at: y)
-        case .right, .centre, .move:
+            scrollY = y
+            carry = 0
+        case .right:
             motion.hold(for: 0.18)
+        case .centre:
+            motion.hold(for: 0.18)
+            send(RemoteWire.centre())
+        case .move:
+            motion.hold(for: 0.18)
+            send(RemoteWire.action("move"))
         }
     }
 
-    func moved(_ zone: Zone, to y: CGFloat) {
-        guard zone == .scroll, let ticks = rail.move(to: y) else { return }
-        send(RemoteWire.rail(ticks))
+    private func moved(_ zone: RemoteZone, _ y: CGFloat) {
+        guard zone == .scroll, pressed.contains(.scroll) else { return }
+        carry += y - scrollY
+        scrollY = y
+        // Down the strip scrolls down the page, a notch every twenty points.
+        while abs(carry) >= 20 {
+            let notch = carry > 0 ? 1 : -1
+            carry -= CGFloat(notch) * 20
+            Haptics.tick()
+            send(RemoteWire.rail(notch))
+        }
     }
 
-    func ended(_ zone: Zone) {
+    private func ended(_ zone: RemoteZone) {
         guard pressed.remove(zone) != nil else { return }
         switch zone {
         case .click:
-            dragTimer?.invalidate()
-            if dragging {
-                dragging = false
-                send(RemoteWire.button(down: false))
-            } else {
-                send(RemoteWire.message(for: .tapClick))
-            }
+            buttonDown = false
+            send(RemoteWire.button(down: false))
         case .scroll:
-            rail.end()
             motion.release()
-        case .right: send(RemoteWire.message(for: .rightClick))
-        case .centre: send(RemoteWire.centre())
-        case .move: send(RemoteWire.action("move"))
+        case .right:
+            send(RemoteWire.message(for: .rightClick))
+        case .centre, .move:
+            break
         }
     }
 
     /// Leaving REMOTE, or the app: nothing stays pressed on the Flip.
     func stop() {
         motion.stop()
-        dragTimer?.invalidate()
-        if dragging { send(RemoteWire.button(down: false)) }
-        dragging = false
-        rail.end()
+        if buttonDown { send(RemoteWire.button(down: false)) }
+        buttonDown = false
         pressed = []
     }
 
     private func send(_ message: [String: Any]) { remote?.send(message) }
-}
-
-/// The REMOTE pad: a big CLICK, the SCROLL strip beside it, and RIGHT, CENTRE and MOVE below.
-struct RemotePad: View {
-    @ObservedObject var buttons: RemoteButtons
-    let carrying: Bool
-
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                zone(.click, "Click", hint: "Hold to drag")
-                zone(.scroll, "Scroll", hint: "Slide").frame(width: 86)
-            }
-            HStack(spacing: 10) {
-                zone(.right, "Right")
-                zone(.centre, "Centre")
-                zone(.move, carrying ? "Drop" : "Move", lit: carrying)
-            }
-            .frame(height: 96)
-        }
-    }
-
-    private func zone(_ zone: RemoteButtons.Zone, _ title: String, hint: String? = nil, lit: Bool = false) -> some View {
-        let down = buttons.pressed.contains(zone)
-        return ZStack {
-            RoundedRectangle(cornerRadius: 22)
-                .fill(down ? Theme.accent.opacity(0.35) : lit ? Theme.accent.opacity(0.18) : Theme.card)
-            RoundedRectangle(cornerRadius: 22).stroke(down || lit ? Theme.accent : Theme.edge, lineWidth: 1)
-            VStack(spacing: 6) {
-                Caps(title, size: 13, color: down || lit ? Theme.accent : Theme.ink)
-                if let hint { Text(hint).font(Theme.font(11, .semibold)).foregroundStyle(Theme.inkFaint) }
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 22))
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                .onChanged { value in
-                    if buttons.pressed.contains(zone) {
-                        buttons.moved(zone, to: value.location.y)
-                    } else {
-                        buttons.began(zone, at: value.location.y)
-                    }
-                }
-                .onEnded { _ in buttons.ended(zone) }
-        )
-    }
 }

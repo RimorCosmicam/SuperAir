@@ -109,6 +109,15 @@ public struct RemoteState: Equatable, Sendable {
         public var focused: Bool
         public var x: Int, y: Int, w: Int, h: Int
         public var id: String { "\(label)@\(x),\(y)" }
+
+        public init(label: String, focused: Bool = false, x: Int, y: Int, w: Int = 1, h: Int = 1) {
+            self.label = label
+            self.focused = focused
+            self.x = x
+            self.y = y
+            self.w = w
+            self.h = h
+        }
     }
     public var glasses = false
     public var home = false

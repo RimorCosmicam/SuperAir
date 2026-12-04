@@ -2,60 +2,41 @@ import SwiftUI
 import VisionKit
 import AirRemote
 
-/// Pairing: point the camera at the code on the Flip's cover (Settings → iPhone remote).
+/// Pairing: the package's `PairScreen`, with the camera reading the code on the Flip's cover.
 struct PairView: View {
     @EnvironmentObject private var remote: Remote
     @State private var note: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Caps("SuperAir Remote", size: 17)
-            Text(remote.status == .refused
-                 ? "The code on the Flip was replaced. Scan the new one: Settings → iPhone remote on its cover."
-                 : "On the Flip's cover, open Settings → iPhone remote, and scan the code it shows. Both phones need the same Wi-Fi.")
-                .font(Theme.font(14, .semibold)).foregroundStyle(Theme.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 22).fill(Theme.card)
-                if QRScanner.isAvailable {
-                    QRScanner { text in
-                        if let pairing = Pairing(link: text) {
-                            Haptics.thud()
-                            remote.pair(pairing)
-                        } else {
-                            note = "That code isn't SuperAir's."
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                } else {
-                    Text("This iPhone can't scan codes here. Copy the link from the Flip and paste it below.")
-                        .font(Theme.font(13, .semibold)).foregroundStyle(Theme.inkDim)
-                        .multilineTextAlignment(.center).padding(24)
-                }
-                RoundedRectangle(cornerRadius: 22).stroke(Theme.edge, lineWidth: 1)
-            }
-            .frame(maxWidth: .infinity)
-            .aspectRatio(1, contentMode: .fit)
-
-            if let note { Text(note).font(Theme.font(13, .semibold)).foregroundStyle(Color(red: 0.94, green: 0.42, blue: 0.35)) }
-
-            Spacer()
-
-            // The camera is the way; a link pasted from elsewhere works too.
-            Button {
-                if let text = UIPasteboard.general.string, let pairing = Pairing(link: text) {
-                    remote.pair(pairing)
-                } else {
-                    note = "There's no SuperAir link on the clipboard."
-                }
-            } label: {
-                Caps("Paste a link", size: 12, color: Theme.accent)
-                    .frame(maxWidth: .infinity).frame(height: 48)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
+        PairScreen(refused: remote.status == .refused, note: note, paste: paste) {
+            if QRScanner.isAvailable {
+                QRScanner { found($0) }
+            } else {
+                Detail("This iPhone can't scan codes. Copy the link from the Flip and paste it below.", size: 12)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(white: 0.08))
             }
         }
-        .padding(20)
+    }
+
+    private func found(_ text: String) {
+        guard let pairing = Pairing(link: text) else {
+            note = "That code isn't SuperAir's."
+            return
+        }
+        note = nil
+        Haptics.thud()
+        remote.pair(pairing)
+    }
+
+    private func paste() {
+        guard let text = UIPasteboard.general.string, Pairing(link: text) != nil else {
+            note = "There's no SuperAir link on the clipboard."
+            return
+        }
+        found(text)
     }
 }
 

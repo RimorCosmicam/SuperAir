@@ -30,13 +30,6 @@
 	<array>
 		<string>_superair._tcp</string>
 	</array>
-	<key>UIAppFonts</key>
-	<array>
-		<string>poppins_regular.ttf</string>
-		<string>poppins_semibold.ttf</string>
-		<string>poppins_black.ttf</string>
-		<string>poppins_light.ttf</string>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

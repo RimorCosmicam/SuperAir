@@ -82,37 +82,6 @@ enum PairingStore {
     }
 }
 
-/// SuperAir's look: black, white, one gold, and Poppins.
-enum Theme {
-    static let accent = Color(red: 0xD8 / 255, green: 0xA6 / 255, blue: 0x28 / 255)
-    static let ink = Color.white
-    static let inkDim = Color.white.opacity(0.55)
-    static let inkFaint = Color.white.opacity(0.3)
-    static let edge = Color.white.opacity(0.12)
-    static let card = Color(white: 0.09)
-
-    enum Weight: String {
-        case light = "Poppins-Light", regular = "Poppins-Regular", semibold = "Poppins-SemiBold", black = "Poppins-Black"
-    }
-
-    static func font(_ size: CGFloat, _ weight: Weight = .black) -> Font { .custom(weight.rawValue, size: size) }
-}
-
-/// A word in SuperAir's caps: Poppins Black, spaced.
-struct Caps: View {
-    let text: String
-    var size: CGFloat = 12
-    var color: Color = Theme.ink
-    init(_ text: String, size: CGFloat = 12, color: Color = Theme.ink) {
-        self.text = text
-        self.size = size
-        self.color = color
-    }
-    var body: some View {
-        Text(text.uppercased()).font(Theme.font(size)).tracking(size * 0.18).foregroundStyle(color)
-    }
-}
-
 enum Haptics {
     static func tick() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     static func thud() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }

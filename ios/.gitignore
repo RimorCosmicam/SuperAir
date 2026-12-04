@@ -2,3 +2,4 @@
 *.xcodeproj/
 Payload/
 *.ipa
+out/

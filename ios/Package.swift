@@ -13,8 +13,12 @@ let package = Package(
         .library(name: "AirRemote", targets: ["AirRemote"]),
     ],
     targets: [
-        // TheHud's input engine (Input/) and the link to the Flip (Link/).
-        .target(name: "AirRemote"),
+        // TheHud's input engine (Input/), the link to the Flip (Link/), and the look (Look/),
+        // which is SwiftUI and Metal only, so the screens are drawn on a Mac too.
+        .target(name: "AirRemote", resources: [.copy("Resources/Fonts")]),
+
+        // Pictures of the app's screens, drawn on a Mac: `swift run remoteshot out/`.
+        .executableTarget(name: "remoteshot", dependencies: ["AirRemote"]),
 
         // A Mac stand-in for the iPhone: pairs from a superair:// link, connects, and moves the
         // cursor, so the link is tested against the real phone without an iPhone.
