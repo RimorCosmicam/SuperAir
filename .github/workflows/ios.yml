@@ -1,0 +1,95 @@
+name: ios
+
+# The iPhone remote. The development machine has no Xcode, so this is the only place the app is
+# compiled. `link` runs the link's tests on a Mac with nothing installed; `app` builds an
+# unsigned .ipa to sign and sideload (Sideloadly, AltStore).
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: ios
+
+jobs:
+  link:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: swift build -c release
+
+      - name: Test
+        run: .build/release/remotetests
+
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: xcodebuild -version && xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      # A device build rather than a simulator one, because it is what can be packaged.
+      - name: Build for device
+        run: |
+          xcodebuild build \
+            -project SuperAirRemote.xcodeproj \
+            -scheme SuperAirRemote \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS=""
+
+      # An .ipa is a zip with the .app inside a Payload directory. This one is unsigned: it
+      # installs only once it is signed with an identity, which only its owner can do.
+      - name: Package unsigned ipa
+        run: |
+          APP="build/Build/Products/Release-iphoneos/SuperAirRemote.app"
+          test -d "$APP" || { echo "no .app at $APP"; ls -R build/Build/Products || true; exit 1; }
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry SuperAirRemote-unsigned.ipa Payload
+          ls -lh SuperAirRemote-unsigned.ipa
+
+      # An ipa missing these cannot install or be signed, and a signing tool's error for it is
+      # not obvious. Fail here instead, where the cause is in front of you.
+      - name: Check the bundle is installable
+        run: |
+          PLIST="Payload/SuperAirRemote.app/Info.plist"
+          for key in CFBundleIdentifier CFBundleExecutable CFBundleName \
+                     CFBundleVersion CFBundleShortVersionString UILaunchScreen \
+                     NSCameraUsageDescription NSLocalNetworkUsageDescription NSBonjourServices; do
+            if ! plutil -extract "$key" raw -o - "$PLIST" >/dev/null 2>&1 \
+               && ! plutil -extract "$key" json -o - "$PLIST" >/dev/null 2>&1; then
+              echo "::error::$key missing from Info.plist"
+              plutil -p "$PLIST"
+              exit 1
+            fi
+            echo "ok  $key"
+          done
+          test -f "Payload/SuperAirRemote.app/$(plutil -extract CFBundleExecutable raw -o - "$PLIST")" \
+            || { echo "::error::the executable named by CFBundleExecutable is not there"; exit 1; }
+          plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$PLIST" \
+            || { echo "::error::no app icon in Info.plist"; plutil -p "$PLIST"; exit 1; }
+          test -f Payload/SuperAirRemote.app/Assets.car || { echo "::error::Assets.car missing"; exit 1; }
+          ls Payload/SuperAirRemote.app/*.ttf || { echo "::error::fonts missing"; exit 1; }
+          echo "ok  icon and fonts"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperAirRemote-unsigned-ipa
+          path: ios/SuperAirRemote-unsigned.ipa

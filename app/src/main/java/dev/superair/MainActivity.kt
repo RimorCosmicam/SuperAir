@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The pairing code can be shown before the glasses, and with them the server, are here.
+        dev.superair.remote.RemoteServer.init(this)
         startService()
         setContent {
             val launcher = HostLauncher.of(this)

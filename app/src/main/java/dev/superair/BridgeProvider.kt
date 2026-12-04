@@ -26,7 +26,7 @@ class BridgeProvider : ContentProvider() {
         }
         if (method != "host") return null
         val binder = extras?.getBinder("binder") ?: return null
-        Air.attach(binder)
+        Air.attach(binder, context ?: return null)
         return Bundle()
     }
 

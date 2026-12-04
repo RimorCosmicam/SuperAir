@@ -60,6 +60,7 @@ class AirService : Service() {
             .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "superair:watchdog").apply { acquire() }
 
         GlassesPresenter.start(this)
+        dev.superair.remote.RemoteServer.start(this)
 
         val launcher = HostLauncher.of(this)
         scope.launch {
@@ -107,6 +108,7 @@ class AirService : Service() {
     override fun onDestroy() {
         scope.cancel()
         GlassesPresenter.stop()
+        dev.superair.remote.RemoteServer.stop()
         wake?.takeIf { it.isHeld }?.release()
         wifi?.takeIf { it.isHeld }?.release()
         super.onDestroy()

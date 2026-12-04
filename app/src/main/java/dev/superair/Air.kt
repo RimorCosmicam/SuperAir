@@ -82,7 +82,7 @@ object Air {
         override fun coverDark(dark: Boolean) { coverDark = dark }
     }
 
-    fun attach(binder: IBinder) {
+    fun attach(binder: IBinder, context: android.content.Context) {
         // The host hands its binder over every few seconds, so a restarted app finds it again.
         // The same live binder again is not news: setting everything up again each time was.
         if (host?.asBinder() == binder && binder.isBinderAlive) return
@@ -99,7 +99,7 @@ object Air {
         // The scene may have looked for a screen before there was a host to ask. A stand-in can
         // only exist once the binder does, so the search is worth repeating now.
         dev.superair.glasses.GlassesPresenter.refresh()
-        dev.superair.glasses.GlassesPresenter.ensureService()
+        dev.superair.glasses.GlassesPresenter.ensureService(context)
         allowNotifications()
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -97,7 +98,8 @@ fun PhoneHome(modifier: Modifier, opened: () -> Unit) {
             TopRow()
             if (Home.searching) SearchLine()
             if (Home.notificationsOpen) PhoneNotifications(Modifier.weight(1f).fillMaxWidth(), opened)
-            else if (Home.settingsOpen) PhoneSettings() else {
+            else if (Home.pairingOpen) RemotePairing(Modifier.fillMaxWidth())
+            else if (Home.settingsOpen) PhoneSettings(Modifier.weight(1f)) else {
                 Grid(shown, page, Modifier.weight(1f).fillMaxWidth(), opened)
                 Dots(pages, page)
             }
@@ -407,14 +409,23 @@ private fun PhoneFolder(folder: Home.Item.Folder, opened: () -> Unit) {
 }
 
 @Composable
-private fun PhoneSettings() {
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))) {
+private fun PhoneSettings(modifier: Modifier = Modifier) {
+    // More rows than the cover is tall: the list scrolls, and its card ends where the rows do.
+    Column(modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)
+        .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))) {
         Setting("Clock", if (Home.clock24) "24-HOUR" else "12-HOUR") { Home.toggleClock() }
         Setting("Temperature", if (Home.fahrenheit) "°F" else "°C") { Home.toggleUnits() }
         Setting("App names", if (Home.labels) "SHOWN" else "HIDDEN") { Home.toggleLabels() }
         Setting("Order", Home.sort.title) { Home.nextSort() }
         Setting("Default folders", "RESET") { Home.resetToDefault(); Home.settingsOpen = false }
+        Setting("iPhone remote", when {
+            dev.superair.remote.RemoteServer.peer != null -> "CONNECTED"
+            dev.superair.remote.RemoteServer.paired -> "PAIRED"
+            else -> "PAIR"
+        }) { Home.settingsOpen = false; Home.pairingOpen = true }
         Setting("SuperAir", "TURN OFF") { Home.settingsOpen = false; Home.turnOff() }
+    }
     }
 }
 

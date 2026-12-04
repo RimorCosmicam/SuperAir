@@ -38,6 +38,8 @@ object Home {
     var query by mutableStateOf("")
     var page by mutableIntStateOf(0)
     var settingsOpen by mutableStateOf(false)
+    /** The iPhone remote's QR code, on the cover only: it holds the pairing key. */
+    var pairingOpen by mutableStateOf(false)
     var notificationsOpen by mutableStateOf(false)
     var openFolder by mutableStateOf<Long?>(null)
     /** The folder whose name the cover keyboard is typing, if any. */
@@ -307,6 +309,7 @@ object Home {
 
     fun toggleSettings() {
         settingsOpen = !settingsOpen
+        pairingOpen = false
         if (settingsOpen) { notificationsOpen = false; endSearch() }
     }
     fun endSearch() { searching = false; query = ""; page = 0 }

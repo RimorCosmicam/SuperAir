@@ -118,9 +118,13 @@ object GlassesPresenter {
      * After an update Android can leave the service switched on but never bind it, and then the
      * glasses are stuck below DeX until somebody toggles it by hand. The host is the shell user,
      * which may change that setting, so it toggles it for us — once per run.
+     *
+     * It is asked from the host's arrival rather than from AirService, because it is the service
+     * coming back that starts AirService: after an update, nothing else would.
      */
-    fun ensureService() {
-        if (!::app.isInitialized || rebindAsked) return
+    fun ensureService(context: Context) {
+        if (rebindAsked) return
+        val app = context.applicationContext
         main.postDelayed({
             if (rebindAsked || dev.superair.PairingService.instance != null) return@postDelayed
             if (!dev.superair.PairingService.granted(app)) return@postDelayed
