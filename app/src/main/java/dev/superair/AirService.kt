@@ -61,6 +61,7 @@ class AirService : Service() {
 
         GlassesPresenter.start(this)
         dev.superair.remote.RemoteServer.start(this)
+        dev.superair.mac.MacScreen.start(this)
 
         val launcher = HostLauncher.of(this)
         scope.launch {
@@ -109,6 +110,7 @@ class AirService : Service() {
         scope.cancel()
         GlassesPresenter.stop()
         dev.superair.remote.RemoteServer.stop()
+        dev.superair.mac.MacScreen.stop()
         wake?.takeIf { it.isHeld }?.release()
         wifi?.takeIf { it.isHeld }?.release()
         super.onDestroy()

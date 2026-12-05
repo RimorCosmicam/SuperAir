@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.LaptopMac
+import dev.superair.mac.MacScreen
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Thunderstorm
@@ -159,6 +161,12 @@ private fun weatherIcon(w: Weather.Now): ImageVector = when (w.code) {
 private fun ToolRow() {
     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
         Tool("tool:home", Icons.Rounded.Home, "Desk", enabled = Air.panels.isNotEmpty()) { close() }
+        // The Mac, on the desk or off it. Lit while it is there; dim while no Mac is connected.
+        Tool("tool:mac", Icons.Rounded.LaptopMac, when {
+            MacScreen.shown -> "Hide the Mac"
+            MacScreen.peer != null -> "Show the Mac"
+            else -> "No Mac connected"
+        }, lit = MacScreen.shown, enabled = MacScreen.shown || MacScreen.peer != null) { MacScreen.toggle() }
         Tool("tool:search", Icons.Rounded.Search, "Search", lit = Home.searching) {
             if (Home.searching) Home.endSearch() else Home.startSearch()
         }

@@ -62,7 +62,7 @@ every tab also has Home, Back and the keyboard.
 Home appears on the glasses and on the cover together. It shows:
 
 - the date, the time and the weather;
-- a tool row with **Desk**, **Search**, **Sort**, **battery** and **Settings**;
+- a tool row with **Desk**, **Mac**, **Search**, **Sort**, **battery** and **Settings**;
 - your apps in folders, laid out like Android XR.
 
 The folders start as Google, Samsung, My apps, Media and Tools. You can rename them, and you can
@@ -147,6 +147,24 @@ again. To build it yourself on a Mac with Xcode:
 ```bash
 cd ios && brew install xcodegen && xcodegen && open SuperAirRemote.xcodeproj
 ```
+
+## MacBook on the glasses
+
+A Mac can be one of the panels on the desk. SuperAir for macOS lives in the menu bar. It makes a
+display of its own for the glasses and sends that display to the Flip over Wi-Fi as H.264, and the
+Flip decodes it straight into the panel. The Mac's display is always set to the panel's exact pixel
+size, so the Mac is never scaled, and resizing the panel resizes the display. Over the Mac's panel,
+the touchpad and keyboard work the Mac.
+
+- **Show or hide it** with the **Mac** tool on Home, or **Show on the Glasses** in the menu-bar
+  menu. Hiding it keeps the Mac's display and its windows where they are, ready for next time.
+- **To pair**, choose **Pair with the Flip…** and hold the cover's code (**Settings → iPhone
+  remote**) up to the Mac's camera, or paste its `superair://` link. The link is the same one the
+  iPhone uses, and so is the encryption.
+- macOS asks once for **Screen Recording** (for the picture) and **Accessibility** (so the Flip
+  can move the Mac's cursor). The menu shows which is still missing.
+
+To build it: `mac/scripts/bundle.sh` makes `mac/dist/SuperAir.app`.
 
 ## What it needs
 

@@ -69,6 +69,9 @@ object RemoteServer {
         get() = prefs.getString("id", null) ?: ByteArray(4).also(random::nextBytes)
             .joinToString("") { "%02x".format(it) }.also { prefs.edit().putString("id", it).apply() }
 
+    /** The pairing key, which the Mac's link (MacScreen) answers its challenge with too. */
+    internal val pairingKey: ByteArray get() = key
+
     private val key: ByteArray
         get() = prefs.getString("key", null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: newKey()
 

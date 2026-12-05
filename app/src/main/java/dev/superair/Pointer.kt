@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.superair.mac.MacScreen
 
 /**
  * The one cursor, living on the glasses and driven from the folded phone.
@@ -37,7 +38,7 @@ object Pointer {
             val (column, row) = Air.grid.cellAt(x, y)
             Air.place(panel, panel.place.copy(column = column, row = row))
         } else if (!dev.superair.glasses.Targets.hover(x, y)) {
-            overPanel()?.let { send(it) { host, id, px, py -> host.hover(id, px, py) } }
+            overPanel()?.let { send(it, { nx, ny -> MacScreen.mouse("move", nx, ny) }) { host, id, px, py -> host.hover(id, px, py) } }
         }
     }
 
@@ -72,20 +73,20 @@ object Pointer {
         val panel = overPanel() ?: return
         Air.focus(panel)
         pressed = true
-        send(panel) { host, id, px, py -> host.touch(id, "down", px, py) }
+        send(panel, { nx, ny -> MacScreen.mouse("down", nx, ny) }) { host, id, px, py -> host.touch(id, "down", px, py) }
     }
 
     fun moveWhilePressed(dx: Float, dy: Float) {
         moveBy(dx, dy)
         if (!pressed) return
-        overPanel()?.let { send(it) { host, id, px, py -> host.touch(id, "move", px, py) } }
+        overPanel()?.let { send(it, { nx, ny -> MacScreen.mouse("drag", nx, ny) }) { host, id, px, py -> host.touch(id, "move", px, py) } }
     }
 
     fun up() {
         wake()
         if (!pressed) return
         pressed = false
-        overPanel()?.let { send(it) { host, id, px, py -> host.touch(id, "up", px, py) } }
+        overPanel()?.let { send(it, { nx, ny -> MacScreen.mouse("up", nx, ny) }) { host, id, px, py -> host.touch(id, "up", px, py) } }
     }
 
     fun tap() {
@@ -96,14 +97,14 @@ object Pointer {
     fun rightClick() {
         wake()
         if (dev.superair.glasses.Targets.hit(x, y) != null) return
-        overPanel()?.let { send(it) { host, id, px, py -> host.rightClick(id, px, py) } }
+        overPanel()?.let { send(it, { nx, ny -> MacScreen.rightClick(nx, ny) }) { host, id, px, py -> host.rightClick(id, px, py) } }
     }
 
     fun scroll(dx: Float, dy: Float) {
         wake()
         if (dev.superair.glasses.Targets.scroll(x, y, dy)) return
         overPanel()?.let { panel ->
-            send(panel) { host, id, px, py -> host.scroll(id, px, py, dx, dy) }
+            send(panel, { nx, ny -> MacScreen.scroll(nx, ny, dx, dy) }) { host, id, px, py -> host.scroll(id, px, py, dx, dy) }
         }
     }
 
@@ -127,6 +128,7 @@ object Pointer {
         wake()
         if (dev.superair.glasses.Home.type(text)) return
         val panel = Air.focused ?: overPanel() ?: return
+        if (MacScreen.owns(panel)) { MacScreen.text(text); return }
         if (panel.remoteId >= 0) runCatching { Air.host?.text(panel.remoteId, text) }
     }
 
@@ -134,6 +136,7 @@ object Pointer {
         wake()
         if (dev.superair.glasses.Home.key(code)) return
         val panel = Air.focused ?: overPanel() ?: return
+        if (MacScreen.owns(panel)) { MacScreen.key(code, meta); return }
         if (panel.remoteId < 0) return
         runCatching {
             Air.host?.key(panel.remoteId, true, code, meta)
@@ -152,11 +155,18 @@ object Pointer {
         visible = true
     }
 
-    /** Glasses coordinates to that panel's own pixels. */
-    private inline fun send(panel: PanelState, block: (IAirHost, Int, Float, Float) -> Unit) {
+    /**
+     * Glasses coordinates to that panel's own pixels. The Mac's panel takes them as 0..1 of the
+     * panel instead, since the Mac's display may not have caught up with the panel's size yet.
+     */
+    private inline fun send(panel: PanelState, mac: (Float, Float) -> Unit, block: (IAirHost, Int, Float, Float) -> Unit) {
+        val bounds = Air.boundsOf(panel)
+        if (MacScreen.owns(panel)) {
+            mac((x - bounds.x) / bounds.width, (y - bounds.y) / bounds.height)
+            return
+        }
         val host = Air.host ?: return
         if (panel.remoteId < 0) return
-        val bounds = Air.boundsOf(panel)
         runCatching { block(host, panel.remoteId, x - bounds.x, y - bounds.y) }
     }
 

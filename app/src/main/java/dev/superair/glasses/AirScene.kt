@@ -64,6 +64,19 @@ fun AirScene() {
                 val error = panel.error
                 if (error == null) {
                     PanelSurface(panel, panelDpi, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
+                    // The Mac's panel says what it is waiting for, rather than staying black.
+                    if (dev.superair.mac.MacScreen.owns(panel)) {
+                        val mac = dev.superair.mac.MacScreen
+                        val line = mac.note ?: when {
+                            mac.peer == null -> "Waiting for the Mac: open SuperAir there"
+                            mac.waiting -> "Waiting for the Mac's picture"
+                            else -> null
+                        }
+                        if (line != null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(line, color = Color.White.copy(alpha = 0.8f), fontSize = 20.sp,
+                                fontWeight = FontWeight.Black, modifier = Modifier.padding(32.dp))
+                        }
+                    }
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(error, color = Color(0xFFEF4444), fontSize = 19.sp)

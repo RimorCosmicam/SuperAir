@@ -132,12 +132,19 @@ object Air {
         focused = null
     }
 
-    /** Put an app on the desk at the first free two-by-three, or wherever there is room. */
-    fun open(app: AppEntry): PanelState? {
-        val taken = panels.map { it.place }
+    /**
+     * Put an app on the desk at the first free two-by-three, or wherever there is room: `shapes`
+     * in order of preference, or `at` if it is still free.
+     */
+    fun open(
+        app: AppEntry,
         // Two columns by all three rows: a phone app's natural shape, and three of them fill the desk.
-        val place = grid.freeSpot(taken, 2, 3)
-            ?: grid.freeSpot(taken, 2, 2)
+        shapes: List<Pair<Int, Int>> = listOf(2 to 3, 2 to 2, 1 to 1),
+        at: Place? = null,
+    ): PanelState? {
+        val taken = panels.map { it.place }
+        val place = at?.takeIf { wanted -> taken.none { it overlaps wanted } }
+            ?: shapes.firstNotNullOfOrNull { (w, h) -> grid.freeSpot(taken, w, h) }
             ?: grid.freeSpot(taken, 1, 1)
             ?: run { message = "No room on the desk"; return null }
         val panel = PanelState(app, place)
@@ -156,6 +163,7 @@ object Air {
      * — so an app is always laid out at exactly the pixels it occupies, and never scaled.
      */
     fun surfaceReady(panel: PanelState, surface: Surface, width: Int, height: Int, dpi: Int) {
+        if (dev.superair.mac.MacScreen.owns(panel)) { dev.superair.mac.MacScreen.surface(panel, surface, width, height); return }
         val host = host ?: return
         if (panel.remoteId < 0) {
             runCatching {
@@ -174,6 +182,7 @@ object Air {
     }
 
     fun surfaceGone(panel: PanelState) {
+        if (dev.superair.mac.MacScreen.owns(panel)) { dev.superair.mac.MacScreen.surfaceGone(); return }
         val host = host ?: return
         if (panel.remoteId < 0) return
         // Null parks the display on a tiny reader. Never leave it with no surface at all.
@@ -181,7 +190,8 @@ object Air {
     }
 
     fun close(panel: PanelState) {
-        runCatching { host?.closePanel(panel.remoteId) }
+        if (dev.superair.mac.MacScreen.owns(panel)) dev.superair.mac.MacScreen.closed(panel)
+        else runCatching { host?.closePanel(panel.remoteId) }
         panels.remove(panel)
         if (fullscreen == panel) fullscreen = null
         if (focused == panel) {
