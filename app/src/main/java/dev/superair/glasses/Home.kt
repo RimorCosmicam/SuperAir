@@ -191,13 +191,32 @@ object Home {
         var next = withSlot(pages, fromPage, fromSlot, null)
         next = when {
             target == null -> withSlot(next, toPage, toSlot, moving)
-            !intoItem || moving is Item.Folder -> withSlot(withSlot(next, toPage, toSlot, moving), fromPage, fromSlot, target)
+            !intoItem || moving is Item.Folder -> inserted(next, toPage, toSlot, moving)
+                ?: withSlot(withSlot(next, toPage, toSlot, moving), fromPage, fromSlot, target)
             target is Item.Folder -> withSlot(next, toPage, toSlot, target.copy(apps = target.apps + (moving as Item.App).key))
             else -> withSlot(next, toPage, toSlot,
                 Item.Folder(System.currentTimeMillis(), "Folder", listOf((target as Item.App).key, (moving as Item.App).key)))
         }
         sort = Sort.CUSTOM
         commit(next)
+    }
+
+    /**
+     * Put an item in an occupied slot by moving the others along into a gap, the way a phone's
+     * launcher does, rather than swapping: so a row of four takes a fifth wherever it is dropped.
+     * The gap is the nearest empty slot in the same row, else the nearest on the page. Null when
+     * the page has no gap at all, and the drop swaps instead.
+     */
+    private fun inserted(pages: List<List<Item?>>, page: Int, slot: Int, moving: Item): List<List<Item?>>? {
+        val slots = pages.getOrNull(page)?.toMutableList() ?: return null
+        val row = slot / COLUMNS
+        val gaps = slots.indices.filter { slots[it] == null }
+        val gap = gaps.filter { it / COLUMNS == row }.minByOrNull { kotlin.math.abs(it - slot) }
+            ?: gaps.minByOrNull { kotlin.math.abs(it - slot) } ?: return null
+        if (gap > slot) for (i in gap downTo slot + 1) slots[i] = slots[i - 1]
+        else for (i in gap until slot) slots[i] = slots[i + 1]
+        slots[slot] = moving
+        return pages.mapIndexed { i, p -> if (i == page) slots else p }
     }
 
     /** Take an app out of its folder and put it in the first empty slot from the current page on. */
