@@ -60,6 +60,12 @@ struct PadView: View {
         case .home:
             Haptics.tick()
             remote.send(RemoteWire.action("home"))
+        case .homeTwice:
+            Haptics.thud()
+            remote.send(RemoteWire.action("recenter"))
+        case .homeHeld:
+            Haptics.thud()
+            remote.send(RemoteWire.action("head"))
         case .back:
             Haptics.tick()
             remote.send(RemoteWire.action("back"))

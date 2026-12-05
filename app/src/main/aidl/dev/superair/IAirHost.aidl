@@ -2,6 +2,7 @@ package dev.superair;
 
 import dev.superair.IAirClient;
 import android.view.Surface;
+import android.os.Bundle;
 
 /**
  * The shell-uid host, as the app calls it.
@@ -79,4 +80,10 @@ interface IAirHost {
     void wakeCover();
 
     void shutdown();
+
+    /**
+     * Lets the calling app open this USB device without a prompt. The glasses' IMU is a USB HID
+     * interface, and the permission dialog would land on the cover with the phone folded.
+     */
+    void grantUsb(in Bundle device);
 }

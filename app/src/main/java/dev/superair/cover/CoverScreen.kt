@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -351,7 +352,11 @@ private fun PadHeader(pad: Pad, choose: (Pad) -> Unit) {
         }
         Spacer(Modifier.weight(1f))
         // Home: the launcher on the glasses, over a soft black layer that sends the apps back.
-        HeaderButton(Icons.Rounded.Home, lit = Air.launcherOpen) {
+        // Held, Home switches head tracking: it is the one button always on the cover.
+        // Tapped twice, it brings the desk back in front.
+        HeaderButton(Icons.Rounded.Home, lit = Air.launcherOpen,
+            onHold = { dev.superair.head.HeadTracker.toggleFromShortcut() },
+            onDouble = { dev.superair.head.HeadTracker.recenter() }) {
             if (Air.launcherOpen && Air.panels.isNotEmpty()) {
                 Air.launcherOpen = false; Home.endSearch(); Home.settingsOpen = false; Home.openFolder = null
                 choose(Pad.TOUCHPAD)
@@ -368,9 +373,18 @@ private fun PadHeader(pad: Pad, choose: (Pad) -> Unit) {
 }
 
 @Composable
-private fun HeaderButton(icon: ImageVector, lit: Boolean, action: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun HeaderButton(
+    icon: ImageVector, lit: Boolean, onHold: (() -> Unit)? = null, onDouble: (() -> Unit)? = null, action: () -> Unit,
+) {
     val view = LocalView.current
-    Box(Modifier.size(48.dp).clip(pill).clickable { view.tick(); action() }, contentAlignment = Alignment.Center) {
+    val press = if (onHold == null && onDouble == null) Modifier.clickable { view.tick(); action() }
+    else Modifier.combinedClickable(
+        onLongClick = onHold?.let { { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); it() } },
+        onDoubleClick = onDouble?.let { { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM); it() } },
+        onClick = { view.tick(); action() },
+    )
+    Box(Modifier.size(48.dp).clip(pill).then(press), contentAlignment = Alignment.Center) {
         Image(icon, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(if (lit) HudTheme.accent else HudTheme.ink))
     }
 }

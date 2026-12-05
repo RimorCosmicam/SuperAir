@@ -28,7 +28,7 @@ import dev.superair.PanelState
 import dev.superair.Pointer
 
 /**
- * The glasses.
+ * The glasses' desk: the app panels, which head tracking keeps where they are in the room.
  *
  * Black is the whole design. The optics are additive: a black pixel emits no light and the room
  * shows through it, so the backdrop is not a dark theme, it is the absence of one. Nothing is drawn
@@ -84,13 +84,25 @@ fun AirScene() {
         // The cells you are about to drop into, shown only while a panel is being carried.
         if (Pointer.carrying != null) GridGuides()
 
-        if (Air.launcherOpen) LauncherSheet()
-
         // No bar, no buttons: the glasses show apps and Home. Everything else is on the cover.
 
         // Last of all, over everything, because a cursor you cannot see is a cursor you have lost.
-        Cursor()
+        // On the desk while Home is closed; with Home, which is in the view, while it is open.
+        if (!Air.launcherOpen) Cursor()
+    }
+}
 
+/**
+ * What stays in view however the head turns: Home, which is called up to be used, the cursor
+ * while Home is open, and messages. Transparent everywhere else, over the desk.
+ */
+@Composable
+fun ViewScene() {
+    Box(Modifier.fillMaxSize()) {
+        if (Air.launcherOpen) {
+            LauncherSheet()
+            Cursor()
+        }
         Air.message?.let { message ->
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp)) {
                 Text(message, color = Color.White.copy(alpha = 0.72f),

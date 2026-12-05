@@ -72,6 +72,8 @@ public struct HomeState: Equatable, Sendable {
     public var clock24 = true
     public var fahrenheit = false
     public var labels = true
+    /// Head tracking on the glasses.
+    public var head = true
     /// Percent, or below zero when not known.
     public var battery = -1
     public var charging = false
@@ -109,6 +111,7 @@ public struct HomeState: Equatable, Sendable {
         clock24 = o["clock24"] as? Bool ?? true
         fahrenheit = o["fahrenheit"] as? Bool ?? false
         labels = o["labels"] as? Bool ?? true
+        head = o["head"] as? Bool ?? true
         battery = o["battery"] as? Int ?? -1
         charging = o["charging"] as? Bool ?? false
         weather = o["weather"] as? String ?? ""
@@ -166,7 +169,7 @@ public enum HomeAction: Equatable, Sendable {
     case folder(Int64?)
     case page(Int)
     case search, sort, settings, notifications
-    case clock, units, labels, reset, turnOff
+    case clock, units, labels, head, reset, turnOff
     case rename(Int64?)
     case drop(fromPage: Int, fromSlot: Int, toPage: Int, toSlot: Int, into: Bool)
     case takeOut(folder: Int64, key: String)
@@ -188,6 +191,7 @@ extension RemoteWire {
         case .clock: o["a"] = "clock"
         case .units: o["a"] = "units"
         case .labels: o["a"] = "labels"
+        case .head: o["a"] = "head"
         case .reset: o["a"] = "reset"
         case .turnOff: o["a"] = "off"
         case let .rename(id): o["a"] = "rename"; o["id"] = (id ?? -1) as Int64

@@ -72,6 +72,22 @@ hold an app to take it out of one.
 Tap it for the phone's notifications. Tap one to open its app on the glasses, dismiss it with the ×,
 or clear them all.
 
+## Head tracking
+
+The apps stay where they are in the room while you turn your head (rotation only, 3DoF). Glance to
+the side and the apps you left in front stay there. Home is the exception. You call it up to use
+it, so it stays in your view, and the cursor goes with it while it is open.
+
+- **Recenter:** nod up quickly (tip your head up a little and straight back), or double-tap
+  **Home** on the cover or the iPhone. The apps glide back to wherever you are looking.
+- **Turn it off and on:** hold **Home** on the cover or the iPhone, or use **Settings → Head
+  tracking**. Turning it back on puts the apps in front of you.
+
+SuperAir reads the glasses' own IMU over USB at 1000 Hz. The phone's sensors aren't used at all.
+The accelerometer keeps up and down true, and the gyro's drift is learned whenever your head is
+still and remembered from one run to the next, so the apps don't creep sideways. Tested on the
+original Xreal Air. The Air 2 family uses the same protocol.
+
 ## Locking
 
 Press the power key and the cover goes dark, but every app on the glasses keeps running. While the
@@ -108,7 +124,8 @@ three tabs as the cover:
 - **Apps**: Home, as the cover shows it. Arrange apps and folders, rename folders, search, change
   the order, read and clear notifications, and change Home's settings, all the way the cover does.
 
-Beside the tabs are **Home**, **Back** and the keyboard. The keyboard types straight into the app
+Beside the tabs are **Home**, **Back** and the keyboard. Hold **Home** to turn head tracking off or
+on, and double-tap it to bring the apps back in front of you. The keyboard types straight into the app
 on the glasses, and it comes up by itself when Home asks for typing. Above the pads is a miniature
 of what is on the glasses, with the focused app in gold. It works like the cover's: tap an app to
 focus it, double-tap it to fill the glasses, drag it to move it, hold and then drag to resize it,
@@ -200,6 +217,15 @@ transaction carries one. So the shell host reaches into the app's own `ContentPr
 its binder there, which is the mechanism Shizuku has used for years. See `BridgeProvider.kt` and
 `server/Bridge.java`.
 
+**Head tracking moves a layer, not pixels.** On the Flip the glasses are a follower display.
+SurfaceFlinger paces them from the cover, which One UI holds at 60 Hz while the glasses are plugged
+in. A window that redraws on every head movement gets about 40 frames a second and falls about
+75 ms behind the head. So the scene is drawn into two surfaces of its own (`SceneHost.kt`): the
+apps, and Home above them. Head tracking only changes where the apps' surface sits, once a vsync,
+and predicts ahead to when that frame will be shown. Nothing redraws, and the apps' displays move
+with it because they are child surfaces. The IMU's USB permission is granted by the shell host, so
+no dialog comes up on the cover.
+
 **The power key belongs to the host.** It reads the key from the input device, darkens the cover
 by setting its panel's power mode, and locks the phone, while the glasses keep their own display
 awake.
@@ -224,7 +250,9 @@ virtual displays.
 
 ## Credits
 
-Weather comes from [Open-Meteo](https://open-meteo.com/).
+Weather comes from [Open-Meteo](https://open-meteo.com/). The glasses' IMU protocol was worked out
+by [ar-drivers-rs](https://github.com/badicsalex/ar-drivers-rs) and
+[nrealAirLinuxDriver](https://gitlab.com/TheJackiMonster/nrealAirLinuxDriver).
 
 ## License
 

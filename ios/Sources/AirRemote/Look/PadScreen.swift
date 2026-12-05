@@ -45,6 +45,10 @@ public struct PadModel {
 public enum PadEvent: Sendable {
     case mode(PointerMode)
     case home, back, keyboard
+    /// Home held: head tracking on the glasses, on or off.
+    case homeHeld
+    /// Home tapped twice: the desk back in front of you.
+    case homeTwice
     case menu(Bool)
     case forget, openSettings
     /// A tap on an empty cell: Home on the glasses.
@@ -143,7 +147,9 @@ public struct PadScreen<TouchLayer: View>: View {
                 .buttonStyle(.plain)
             }
             Spacer(minLength: 0)
-            icon("house.fill", lit: model.state.home) { send(.home) }
+            icon("house.fill", lit: model.state.home, hold: { send(.homeHeld) }, twice: { send(.homeTwice) }) {
+                send(.home)
+            }
             icon("chevron.left", lit: false) { send(.back) }
             icon(model.typing ? "keyboard.chevron.compact.down.fill" : "keyboard.fill", lit: model.typing) {
                 send(.keyboard)
@@ -154,15 +160,25 @@ public struct PadScreen<TouchLayer: View>: View {
         .disabled(!model.usable)
     }
 
-    private func icon(_ symbol: String, lit: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 21, weight: .bold))
-                .foregroundStyle(lit ? Look.accent : model.usable ? Look.ink : Look.inkFaint)
-                .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
+    @ViewBuilder
+    private func icon(_ symbol: String, lit: Bool, hold: (() -> Void)? = nil, twice: (() -> Void)? = nil,
+                      action: @escaping () -> Void) -> some View {
+        let glyph = Image(systemName: symbol)
+            .font(.system(size: 21, weight: .bold))
+            .foregroundStyle(lit ? Look.accent : model.usable ? Look.ink : Look.inkFaint)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+        if let hold {
+            // A tap and a hold, as the cover's Home: a Button would also fire on the hold's release.
+            glyph
+                .onTapGesture(count: 2) { (twice ?? action)() }
+                .onTapGesture(perform: action)
+                .onLongPressGesture(minimumDuration: 0.5, perform: hold)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: "Head tracking", hold)
+        } else {
+            Button(action: action) { glyph }.buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     // ------------------------------------------------------------------ the pad

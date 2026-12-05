@@ -88,6 +88,10 @@ object RemoteInput {
             "back" -> Air.focused?.takeIf { it.remoteId >= 0 }?.let { runCatching { Air.host?.back(it.remoteId) } }
             // A tap on an empty cell of the miniature: Home, to open an app there.
             "apps" -> Air.launcherOpen = true
+            // Home held: head tracking on or off.
+            "head" -> dev.superair.head.HeadTracker.toggleFromShortcut()
+            // Home tapped twice: the desk back in front.
+            "recenter" -> dev.superair.head.HeadTracker.recenter()
             // Remote's MOVE: pick up the app under the cursor, and put it down again.
             "move" -> if (Pointer.carrying != null) Pointer.drop() else Pointer.grab()
         }
@@ -122,6 +126,7 @@ object RemoteInput {
             "clock" -> Home.toggleClock()
             "units" -> Home.toggleUnits()
             "labels" -> Home.toggleLabels()
+            "head" -> dev.superair.head.HeadTracker.toggle()
             "reset" -> { Home.resetToDefault(); Home.settingsOpen = false }
             "off" -> { Home.settingsOpen = false; Home.turnOff() }
             "rename" -> o.optLong("id", -1).let { Home.renaming = if (it < 0) null else it }
@@ -171,6 +176,7 @@ object RemoteInput {
             .put("settings", Home.settingsOpen).put("notifications", Home.notificationsOpen)
             .put("folder", Home.openFolder ?: -1).put("renaming", Home.renaming ?: -1)
             .put("clock24", Home.clock24).put("fahrenheit", Home.fahrenheit).put("labels", Home.labels)
+            .put("head", dev.superair.head.HeadTracker.enabled)
             .put("battery", Battery.level).put("charging", Battery.charging)
             .put("weather", Weather.now?.let { "${it.temperature}°  ${Weather.label(it.code)}" } ?: "")
             .put("apps", catalog).put("notes", notes)

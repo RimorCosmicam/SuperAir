@@ -46,6 +46,17 @@ object Pointer {
         moveBy(nx.coerceIn(0f, w - 1f) - x, ny.coerceIn(0f, h - 1f) - y)
     }
 
+    /**
+     * Home opened or closed: the cursor goes from the desk to the view or back, at the same place
+     * on the glasses. The desk sits [dev.superair.head.HeadTracker]'s offset away from the view.
+     */
+    fun changeSpace(toView: Boolean) {
+        val (w, h) = Air.canvas
+        val sign = if (toView) 1f else -1f
+        x = (x + sign * dev.superair.head.HeadTracker.x).coerceIn(0f, w - 1f)
+        y = (y + sign * dev.superair.head.HeadTracker.y).coerceIn(0f, h - 1f)
+    }
+
     /** The topmost panel under the cursor. Panels are drawn in order, so the last one wins. */
     fun overPanel(): PanelState? =
         Air.panels.lastOrNull { Air.boundsOf(it).contains(x to y) }

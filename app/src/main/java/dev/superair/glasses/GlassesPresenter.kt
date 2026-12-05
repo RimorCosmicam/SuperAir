@@ -90,6 +90,7 @@ object GlassesPresenter {
         }
         if (!running) {
             running = true
+            dev.superair.head.HeadTracker.start(app)
             app.getSystemService(DisplayManager::class.java).registerDisplayListener(listener, main)
             main.removeCallbacks(safetyNet)
             main.postDelayed(safetyNet, 3000)
@@ -107,6 +108,7 @@ object GlassesPresenter {
     fun stop() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { stop() }; return }
         running = false
+        dev.superair.head.HeadTracker.stop()
         main.removeCallbacks(safetyNet)
         if (::app.isInitialized) app.getSystemService(DisplayManager::class.java).unregisterDisplayListener(listener)
         tearDown()
@@ -234,11 +236,9 @@ private class GlassesOverlay(service: android.accessibilityservice.Accessibility
     private val context = service.createDisplayContext(display)
         .createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
     private val manager = context.getSystemService(WindowManager::class.java)
-    private val view = ComposeView(context).apply {
-        setViewTreeLifecycleOwner(owner)
-        setViewTreeSavedStateRegistryOwner(owner)
-        setContent { AirScene() }
-    }
+    // The window itself is only black; the scene hangs under it in a surface of its own.
+    private val scene = SceneHost(context, display)
+    private val view = android.view.View(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
 
     private var attachedOnce = false
     private var removed = false
@@ -261,7 +261,7 @@ private class GlassesOverlay(service: android.accessibilityservice.Accessibility
             title = "SuperAir glasses"
         }
         view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: android.view.View) { attachedOnce = true }
+            override fun onViewAttachedToWindow(v: android.view.View) { attachedOnce = true; scene.attachTo(v) }
             override fun onViewDetachedFromWindow(v: android.view.View) = Unit
         })
         manager.addView(view, params)
@@ -269,6 +269,7 @@ private class GlassesOverlay(service: android.accessibilityservice.Accessibility
 
     fun remove() {
         removed = true
+        scene.release()
         runCatching { manager.removeView(view) }
         owner.destroy()
     }
@@ -293,11 +294,16 @@ private class AirPresentation(context: Context, display: Display) : Presentation
             it.setViewTreeSavedStateRegistryOwner(owner)
         }
         owner.resume()
-        setContentView(ComposeView(context).apply { setContent { AirScene() } })
+        val root = android.view.View(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        setContentView(root)
+        scene = SceneHost(context, display).also { it.attachTo(root) }
     }
+
+    private var scene: SceneHost? = null
 
     override fun onStop() {
         super.onStop()
+        scene?.release(); scene = null
         owner.destroy()
     }
 }
@@ -307,7 +313,7 @@ private class AirPresentation(context: Context, display: Display) : Presentation
  *
  * A Presentation is not an activity, and Compose needs an owner to attach to. Taken from TheHud.
  */
-private class AlwaysOn : LifecycleOwner, SavedStateRegistryOwner {
+internal class AlwaysOn : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this).also { it.performRestore(null) }
 

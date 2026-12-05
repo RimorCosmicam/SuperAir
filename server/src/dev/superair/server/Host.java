@@ -243,6 +243,40 @@ final class Host extends IAirHost.Stub {
                 + Sys.exec("cmd", "notification", "allow_listener", component).trim());
     }
 
+    @Override public void grantUsb(android.os.Bundle bundle) {
+        int uid = android.os.Binder.getCallingUid();
+        try {
+            // UsbDevice refuses a serial-number reader that is not its own process's when it is
+            // unparcelled in a system ActivityThread, which the host is. It is not one for this read.
+            android.hardware.usb.UsbDevice device;
+            Object thread = Class.forName("android.app.ActivityThread").getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field system = thread == null ? null : thread.getClass().getDeclaredField("mSystemThread");
+            if (system != null) system.setAccessible(true);
+            boolean was = system != null && system.getBoolean(thread);
+            try {
+                if (system != null) system.setBoolean(thread, false);
+                bundle.setClassLoader(android.hardware.usb.UsbDevice.class.getClassLoader());
+                device = bundle.getParcelable("device");
+            } finally {
+                if (system != null) system.setBoolean(thread, was);
+            }
+            if (device == null) return;
+            String deviceName = device.getDeviceName();
+            android.os.IInterface usb = Sys.service("usb", "android.hardware.usb.IUsbManager");
+            // AOSP takes (device, uid); One UI adds the package and a flag: (device, package, uid, boolean).
+            java.lang.reflect.Method grant = null;
+            for (java.lang.reflect.Method m : usb.getClass().getMethods())
+                if (m.getName().equals("grantDevicePermission")) grant = m;
+            if (grant == null) { Log.d("grantUsb: no grantDevicePermission"); return; }
+            if (grant.getParameterTypes().length == 2) grant.invoke(usb, device, uid);
+            else grant.invoke(usb, device, "dev.superair", uid, false);
+            Log.d("granted USB " + deviceName + " to uid " + uid);
+        } catch (Throwable t) {
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException ? t.getCause() : t;
+            Log.e("grantUsb failed", cause);
+        }
+    }
+
     @Override public void wakeCover() {
         if (!coverDark) return;
         coverDark = false;

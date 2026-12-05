@@ -59,7 +59,19 @@ object Air {
     /** The cover's screen is off while the phone stays awake for the glasses: a touch wakes it. */
     @Volatile var coverDark = false
 
-    var launcherOpen: Boolean by mutableStateOf(true)
+    private var launcherShown: Boolean by mutableStateOf(true)
+
+    /**
+     * Home on the glasses. Home is in the view and the panels are on the desk, so the cursor
+     * moves between the two with it, staying where it is on the glasses as it goes.
+     */
+    var launcherOpen: Boolean
+        get() = launcherShown
+        set(value) {
+            if (value == launcherShown) return
+            Pointer.changeSpace(toView = value)
+            launcherShown = value
+        }
     var message: String? by mutableStateOf(null)
 
     /** The pixel size of the glasses, as the scene measured it. */

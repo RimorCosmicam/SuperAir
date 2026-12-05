@@ -418,6 +418,7 @@ private fun PhoneSettings(modifier: Modifier = Modifier) {
         Setting("Temperature", if (Home.fahrenheit) "°F" else "°C") { Home.toggleUnits() }
         Setting("App names", if (Home.labels) "SHOWN" else "HIDDEN") { Home.toggleLabels() }
         Setting("Order", Home.sort.title) { Home.nextSort() }
+        Setting("Head tracking", if (dev.superair.head.HeadTracker.enabled) "ON" else "OFF") { dev.superair.head.HeadTracker.toggle() }
         Setting("Default folders", "RESET") { Home.resetToDefault(); Home.settingsOpen = false }
         Setting("iPhone remote", when {
             dev.superair.remote.RemoteServer.peer != null -> "CONNECTED"

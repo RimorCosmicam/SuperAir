@@ -82,6 +82,7 @@ public struct AppsScreen: View {
                 setting("Temperature", home.fahrenheit ? "°F" : "°C") { send(.units) }
                 setting("App names", home.labels ? "SHOWN" : "HIDDEN") { send(.labels) }
                 setting("Order", home.sort.title) { send(.sort) }
+                setting("Head tracking", home.head ? "ON" : "OFF") { send(.head) }
                 setting("Default folders", "RESET") { send(.reset) }
                 setting("iPhone remote", "CONNECTED") { remote() }
                 setting("SuperAir", "TURN OFF") { send(.turnOff) }
