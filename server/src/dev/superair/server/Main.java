@@ -10,7 +10,24 @@ import android.os.Looper;
  * in /data/local/tmp where anything on the device could read it.
  */
 public final class Main {
+    /**
+     * Held for the life of the process: the name says a host is running.
+     *
+     * Two hosts at once take turns handing the app their binder, and each, on its turn, closes the
+     * panels the other opened as left over from an app gone before: every app on the glasses is
+     * shut and reopened every few seconds, and a click lands on one that is already gone. Two can
+     * start together when a deploy and the app's own launch race, so the second one to start
+     * leaves, before it touches anything. The first is the one with the panels.
+     */
+    private static android.net.LocalServerSocket only;
+
     public static void main(String[] args) {
+        try {
+            only = new android.net.LocalServerSocket("superair-host");
+        } catch (java.io.IOException taken) {
+            Log.d("another host is already running; leaving it be");
+            System.exit(0);
+        }
         try {
             Looper.prepareMainLooper();
             Sys.init();
