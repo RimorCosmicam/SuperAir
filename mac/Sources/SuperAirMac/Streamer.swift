@@ -23,6 +23,8 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     private var wantKey = true
     private var last: CVPixelBuffer?
     private(set) var displayID: CGDirectDisplayID?
+    /// The window captured, for a stream of one window rather than a display.
+    private(set) var windowID: CGWindowID?
     /// Where the display's picture sits in the frame, 0..1: all of it, unless the Mac's own screen
     /// is fitted into a panel of another shape.
     private(set) var content = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -53,10 +55,56 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         self.stream = stream
     }
 
-    /// A new size for the frames (the panel was resized): the capture and the encoder follow.
-    func resize(width: Int, height: Int) async {
-        guard let stream, let id = displayID else { return }
+    /// One window, wherever it is and whatever covers it, scaled into frames of this size.
+    func start(window: SCWindow, width: Int, height: Int) async throws {
+        await stop()
+        let filter = SCContentFilter(desktopIndependentWindow: window)
         let w = width & ~1, h = height & ~1
+        let config = configuration(w, h)
+        config.showsCursor = false
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        queue.sync {
+            self.windowID = window.windowID
+            self.content = fit(display: window.frame.size, into: CGSize(width: w, height: h))
+            self.makeEncoder(w, h)
+        }
+        try await stream.startCapture()
+        self.stream = stream
+    }
+
+    /// The window's own size changed (it was resized to its panel): where it sits in the frame.
+    func windowResized(to size: CGSize) {
+        queue.sync { self.content = fit(display: size, into: CGSize(width: width, height: height)) }
+    }
+
+    /// A new size for the frames (the panel was resized, and the display with it): the capture
+    /// follows the display at its new size, and the encoder follows the frames.
+    ///
+    /// A capture keeps the size its display had when it began, so it is pointed at the display
+    /// again once macOS offers it at the new size; until then it would squeeze the old size in.
+    func resize(width: Int, height: Int) async {
+        guard let stream else { return }
+        let w = width & ~1, h = height & ~1
+        if windowID != nil {
+            let config = configuration(w, h)
+            config.showsCursor = false
+            try? await stream.updateConfiguration(config)
+            queue.sync { self.makeEncoder(w, h) }
+            return
+        }
+        guard let id = displayID else { return }
+        var display: SCDisplay?
+        for _ in 0..<20 {
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            display = content?.displays.first { $0.displayID == id }
+            if let display, display.width == w, display.height == h { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard self.stream === stream else { return }
+        if let display {
+            try? await stream.updateContentFilter(SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []))
+        }
         try? await stream.updateConfiguration(configuration(w, h))
         queue.sync {
             self.content = fit(display: CGDisplayBounds(id).size, into: CGSize(width: w, height: h))
@@ -73,6 +121,7 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
             session = nil
             last = nil
             displayID = nil
+            windowID = nil
         }
     }
 

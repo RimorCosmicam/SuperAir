@@ -112,11 +112,14 @@ public struct RemoteState: Equatable, Sendable {
         public var focused: Bool
         /// Filling the whole glasses; its cells are kept for when it comes back.
         public var full: Bool
+        /// Off the glasses for now, kept in its cells; a tap brings it back.
+        public var hidden: Bool
         public var x: Int, y: Int, w: Int, h: Int
 
         public init(id: Int64 = 0, label: String, pkg: String = "", focused: Bool = false, full: Bool = false,
-                    x: Int, y: Int, w: Int = 1, h: Int = 1) {
+                    hidden: Bool = false, x: Int, y: Int, w: Int = 1, h: Int = 1) {
             self.id = id
+            self.hidden = hidden
             self.label = label
             self.pkg = pkg
             self.focused = focused
@@ -133,6 +136,11 @@ public struct RemoteState: Equatable, Sendable {
     /// Home's search or a folder's name wants the keyboard.
     public var typing = false
     public var apps: [App] = []
+    /// The desk's page in view (Left, Home, Right, then a page for each fullscreen app), how many
+    /// there are, and its name. `apps` are the page's.
+    public var page = 1
+    public var pages = 3
+    public var pageName = "Home"
 
     public init() {}
 
@@ -141,10 +149,13 @@ public struct RemoteState: Equatable, Sendable {
         home = o["home"] as? Bool ?? false
         carrying = o["carrying"] as? Bool ?? false
         typing = o["typing"] as? Bool ?? false
+        page = o["page"] as? Int ?? 1
+        pages = o["pages"] as? Int ?? 3
+        pageName = o["pageName"] as? String ?? "Home"
         apps = (o["apps"] as? [[String: Any]] ?? []).map {
             App(id: ($0["id"] as? NSNumber)?.int64Value ?? 0, label: $0["label"] as? String ?? "",
                 pkg: $0["pkg"] as? String ?? "", focused: $0["focused"] as? Bool ?? false,
-                full: $0["full"] as? Bool ?? false,
+                full: $0["full"] as? Bool ?? false, hidden: $0["hidden"] as? Bool ?? false,
                 x: $0["x"] as? Int ?? 0, y: $0["y"] as? Int ?? 0, w: $0["w"] as? Int ?? 1, h: $0["h"] as? Int ?? 1)
         }
     }
@@ -152,9 +163,13 @@ public struct RemoteState: Equatable, Sendable {
 
 /// What the miniature does to an app on the glasses, as the cover's does.
 public enum PanelAction: Equatable, Sendable {
+    /// A tap: focus, or, on the focused app, hide it; a hidden one comes back.
+    case tap
     case focus, full, close
     case place(column: Int, row: Int)
     case size(columns: Int, rows: Int)
+    /// Carried onto an arrow and held: to the grid page that way (-1 left, 1 right).
+    case turn(by: Int)
 }
 
 /// The messages to the Flip, as plain JSON objects.
@@ -192,11 +207,13 @@ public enum RemoteWire {
     public static func panel(_ id: Int64, _ action: PanelAction) -> [String: Any] {
         var o: [String: Any] = ["t": "panel", "id": id]
         switch action {
+        case .tap: o["a"] = "tap"
         case .focus: o["a"] = "focus"
         case .full: o["a"] = "full"
         case .close: o["a"] = "close"
         case let .place(c, r): o["a"] = "place"; o["c"] = c; o["r"] = r
         case let .size(w, h): o["a"] = "size"; o["w"] = w; o["h"] = h
+        case let .turn(by): o["a"] = "turn"; o["by"] = by
         }
         return o
     }

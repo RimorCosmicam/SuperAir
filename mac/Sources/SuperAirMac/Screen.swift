@@ -14,11 +14,25 @@ final class VirtualScreen {
     var id: CGDirectDisplayID? { display?.displayID }
     var exists: Bool { display != nil }
 
-    /// The display, made or set to this size. Sizes are even: H.264 wants them so.
+    /// The sizes the display offers, as macOS knows them.
+    private var modes: [Size] = []
+
+    struct Size: Hashable { let width: Int; let height: Int }
+
+    /// Even, and within what the display can be: H.264 wants even sizes.
+    static func fitted(_ width: Int, _ height: Int) -> Size {
+        Size(width: min(max(width, 480), 3840) & ~1, height: min(max(height, 360), 2160) & ~1)
+    }
+
+    /// The display, made or set to this size.
+    ///
+    /// `sizes` is every size the panel could take. The display is given all of them as its modes,
+    /// once, and a resize switches mode, as a monitor changes resolution, so the windows on it
+    /// stay on it. Giving the display a new list of modes remakes it in macOS's eyes, and macOS
+    /// moves its windows to the MacBook's screen, so that happens only for a size it lacks.
     @discardableResult
-    func ensure(width: Int, height: Int) -> CGDirectDisplayID? {
-        let w = min(max(width, 640), 3840) & ~1
-        let h = min(max(height, 360), 2160) & ~1
+    func ensure(width: Int, height: Int, sizes: [(Int, Int)] = []) -> CGDirectDisplayID? {
+        let target = Self.fitted(width, height)
         if display == nil {
             let descriptor = CGVirtualDisplayDescriptor()
             descriptor.setDispatchQueue(DispatchQueue.main)
@@ -27,27 +41,62 @@ final class VirtualScreen {
             descriptor.maxPixelsHigh = 2160
             // A large screen a few metres off, as the glasses show it: about 30 pixels an inch,
             // so macOS offers no scaled modes of its own.
-            descriptor.sizeInMillimeters = CGSize(width: Double(w) / 30 * 25.4, height: Double(h) / 30 * 25.4)
+            descriptor.sizeInMillimeters = CGSize(width: 1818.0 / 30 * 25.4, height: 982.0 / 30 * 25.4)
             descriptor.vendorID = 0x5341
             descriptor.productID = 0x4952
             descriptor.serialNum = 1
             descriptor.terminationHandler = { _, _ in }
             display = CGVirtualDisplay(descriptor: descriptor)
             size = (0, 0)
+            modes = []
         }
         guard let display else { return nil }
-        if size != (w, h) {
+        let wanted = [target] + sizes.map { Self.fitted($0.0, $0.1) }
+        if wanted.contains(where: { !modes.contains($0) }) {
+            // The target first: a display takes the first of its modes.
+            var all = [target]
+            for size in wanted + modes where !all.contains(size) { all.append(size) }
             let settings = CGVirtualDisplaySettings()
             settings.hiDPI = 0
-            settings.modes = [CGVirtualDisplayMode(width: UInt(w), height: UInt(h), refreshRate: 60)]
-            if display.applySettings(settings) { size = (w, h) }
-            // macOS puts a new display (or one that changed size) where it likes: put it back,
-            // now and again once macOS has finished arranging.
-            for delay in [0.0, 0.6, 2.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.placeAbove() }
-            }
+            settings.modes = all.prefix(40).map { CGVirtualDisplayMode(width: UInt($0.width), height: UInt($0.height), refreshRate: 60) }
+            if display.applySettings(settings) { modes = Array(all.prefix(40)); size = (target.width, target.height) }
+            arrange()
         }
+        if current() != target {
+            // macOS picks a mode of its own for a display given new ones, and offers them for a
+            // switch a moment later: try until it takes.
+            for attempt in 0..<30 {
+                if switchMode(to: target), current() == target { break }
+                if attempt < 29 { usleep(100_000) }
+            }
+            arrange()
+        }
+        size = current().map { ($0.width, $0.height) } ?? (target.width, target.height)
         return display.displayID
+    }
+
+    /// The display's size now, as macOS has it.
+    private func current() -> Size? {
+        guard let id = display?.displayID, let mode = CGDisplayCopyDisplayMode(id) else { return nil }
+        return Size(width: mode.pixelWidth, height: mode.pixelHeight)
+    }
+
+    private func switchMode(to target: Size) -> Bool {
+        guard let id = display?.displayID,
+              let all = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode],
+              let mode = all.first(where: { $0.pixelWidth == target.width && $0.pixelHeight == target.height }) else { return false }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success else { return false }
+        CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
+        return CGCompleteDisplayConfiguration(config, .permanently) == .success
+    }
+
+    /// macOS puts a display that changed where it likes: put it back, now and again once macOS
+    /// has finished arranging.
+    private func arrange() {
+        for delay in [0.0, 0.6, 2.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.placeAbove() }
+        }
     }
 
     /// Above the MacBook's own screen, centred on it: the glasses are where you look up to, so the
@@ -72,5 +121,6 @@ final class VirtualScreen {
     func remove() {
         display = nil
         size = (0, 0)
+        modes = []
     }
 }

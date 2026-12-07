@@ -16,6 +16,8 @@ final class FlipConnection: @unchecked Sendable {
     var onState: (State) -> Void = { _ in }
     /// A JSON message from the Flip, on the main queue.
     var onMessage: ([String: Any]) -> Void = { _ in }
+    /// The glasses' microphone: a whole 'M' frame, on the link's queue.
+    var onMic: (Data) -> Void = { _ in }
 
     private let queue = DispatchQueue(label: "superair.link")
     private var pairing: Pairing?
@@ -24,8 +26,9 @@ final class FlipConnection: @unchecked Sendable {
     private var connection: NWConnection?
     private var sealer: Sealer?
     private var retry: DispatchWorkItem?
-    /// Video frames handed to the network and not yet sent.
-    private var inFlight = 0
+    /// Video frames handed to the network and not yet sent, for each picture (0 the screen,
+    /// otherwise a window's id).
+    private var inFlight: [UInt32: Int] = [:]
     private(set) var state: State = .unpaired
 
     func use(_ pairing: Pairing?) {
@@ -52,16 +55,38 @@ final class FlipConnection: @unchecked Sendable {
     /// A video frame. A frame that is not a key frame is dropped while the network is behind
     /// (returns false), so the picture stays live rather than falling further behind; the caller
     /// then makes the next one a key frame.
-    func sendVideo(_ body: Data, key: Bool, done: @escaping @Sendable (Bool) -> Void) {
+    func sendVideo(_ body: Data, key: Bool, window: UInt32 = 0, done: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             guard let connection, sealer != nil else { return done(false) }
-            if !key && inFlight >= 3 { return done(false) }
-            inFlight += 1
-            let sealed = sealer!.seal(body)
+            if !key && inFlight[window, default: 0] >= 3 { return done(false) }
+            inFlight[window, default: 0] += 1
+            // A window's frames are a 'W', its id, then the frame as the screen's would be.
+            var frame = body
+            if window != 0 {
+                var head = Data([UInt8(ascii: "W")])
+                withUnsafeBytes(of: window.bigEndian) { head.append(contentsOf: $0) }
+                frame = head + body
+            }
+            let sealed = sealer!.seal(frame)
             connection.send(content: Wire.frame(sealed), completion: .contentProcessed { [weak self] _ in
-                self?.queue.async { self?.inFlight -= 1 }
+                self?.queue.async { self?.inFlight[window, default: 1] -= 1 }
             })
             done(true)
+        }
+    }
+
+    /// Sound frames handed to the network and not yet sent.
+    private var soundInFlight = 0
+
+    /// An 'A' frame. Dropped while a fifth of a second of sound is already waiting, so the sound
+    /// stays as late as the network is, and no later.
+    func sendSound(_ frame: Data) {
+        queue.async { [self] in
+            guard let connection, sealer != nil, soundInFlight < 20 else { return }
+            soundInFlight += 1
+            connection.send(content: Wire.frame(sealer!.seal(frame)), completion: .contentProcessed { [weak self] _ in
+                self?.queue.async { self?.soundInFlight -= 1 }
+            })
         }
     }
 
@@ -125,7 +150,8 @@ final class FlipConnection: @unchecked Sendable {
                                            "nonce": mine.base64EncodedString()]
                 connection.send(content: Wire.frame(Wire.json(auth)), completion: .contentProcessed { _ in })
                 self.sealer = Sealer(secret: pairing.key, flipNonce: flipNonce, macNonce: mine, isFlip: false)
-                self.inFlight = 0
+                self.inFlight = [:]
+                self.soundInFlight = 0
                 self.read(connection)
             }
         }
@@ -142,6 +168,8 @@ final class FlipConnection: @unchecked Sendable {
                         self.set(.connected(message["name"] as? String ?? "Flip"))
                     }
                     DispatchQueue.main.async { self.onMessage(message) }
+                } else if plain.first == UInt8(ascii: "M") {
+                    self.onMic(plain)
                 }
                 self.read(connection)
             }

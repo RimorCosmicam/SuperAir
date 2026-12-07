@@ -3,6 +3,7 @@ package dev.superair;
 import dev.superair.IAirClient;
 import android.view.Surface;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 
 /**
  * The shell-uid host, as the app calls it.
@@ -86,4 +87,10 @@ interface IAirHost {
      * interface, and the permission dialog would land on the cover with the phone folded.
      */
     void grantUsb(in Bundle device);
+
+    // The glasses' microphone (the phone's, if the glasses have none), 16-bit mono at this rate,
+    // written to the pipe until closeMic or until the pipe's other end is closed. The shell may
+    // record where the app may not, folded and in the background.
+    void openMic(in ParcelFileDescriptor pipe, int rate);
+    void closeMic();
 }

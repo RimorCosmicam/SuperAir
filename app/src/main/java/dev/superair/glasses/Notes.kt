@@ -60,6 +60,10 @@ object Battery {
         private set
 
     private var started = false
+    private val watchers = mutableListOf<() -> Unit>()
+
+    /** Called on the main thread when the level or charging changes. */
+    fun watch(watcher: () -> Unit) { watchers += watcher }
 
     fun start(context: Context) {
         if (started) return
@@ -73,8 +77,10 @@ object Battery {
     private fun read(intent: Intent) {
         val l = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val s = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val before = level to charging
         if (l >= 0 && s > 0) level = l * 100 / s
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        if (level to charging != before) watchers.forEach { it() }
     }
 }

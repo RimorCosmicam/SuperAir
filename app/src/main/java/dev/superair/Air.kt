@@ -18,6 +18,12 @@ class PanelState(
     var remoteId: Int by mutableStateOf(-1)
     var place: Place by mutableStateOf(place)
     var error: String? by mutableStateOf(null)
+    /** The grid page it is on: Air.LEFT, Air.HOME or Air.RIGHT. Kept while it is fullscreen. */
+    var page: Int by mutableStateOf(1)
+    /** Fullscreen: a page of its own, after the grid pages. Its cells are kept for its return. */
+    var full: Boolean by mutableStateOf(false)
+    /** Off the glasses for now, kept on the miniature (dimmed) and in its cells: a tap there brings it back. */
+    var hidden: Boolean by mutableStateOf(false)
     /** Set while the panel is being dragged, so the scene can draw it leaving its cell. */
     var dragging: Boolean by mutableStateOf(false)
     val key: Long = nextKey++
@@ -81,12 +87,7 @@ object Air {
 
     private val client = object : IAirClient.Stub() {
         override fun panelGone(panelId: Int) {
-            post {
-                if (fullscreen?.remoteId == panelId) fullscreen = null
-                panels.removeAll { it.remoteId == panelId }
-                if (focused?.remoteId == panelId) focused = panels.lastOrNull()
-                if (panels.isEmpty()) launcherOpen = true
-            }
+            post { panels.firstOrNull { it.remoteId == panelId }?.let(::forget) }
         }
 
         override fun panelResized(panelId: Int, width: Int, height: Int) = Unit
@@ -129,6 +130,9 @@ object Air {
         Log.w(TAG, "the host went away")
         host = null
         panels.clear()
+        fulls.clear()
+        page = HOME
+        lastGrid = HOME
         focused = null
     }
 
@@ -142,13 +146,21 @@ object Air {
         shapes: List<Pair<Int, Int>> = listOf(2 to 3, 2 to 2, 1 to 1),
         at: Place? = null,
     ): PanelState? {
-        val taken = panels.map { it.place }
-        val place = at?.takeIf { wanted -> taken.none { it overlaps wanted } }
-            ?: shapes.firstNotNullOfOrNull { (w, h) -> grid.freeSpot(taken, w, h) }
-            ?: grid.freeSpot(taken, 1, 1)
-            ?: run { message = "No room on the desk"; return null }
+        // The page in view first (Home, from a fullscreen page), then Home, then the others.
+        val order = listOf(gridPage, HOME, LEFT, RIGHT).distinct()
+        var spot: Pair<Int, Place>? = null
+        for (g in order) {
+            val taken = panels.filter { it.page == g }.map { it.place }
+            val place = (if (g == gridPage) at?.takeIf { wanted -> taken.none { it overlaps wanted } } else null)
+                ?: shapes.firstNotNullOfOrNull { (w, h) -> grid.freeSpot(taken, w, h) }
+                ?: grid.freeSpot(taken, 1, 1)
+            if (place != null) { spot = g to place; break }
+        }
+        val (onPage, place) = spot ?: run { say("No room on the desk"); return null }
         val panel = PanelState(app, place)
+        panel.page = onPage
         panels.add(panel)
+        if (page != onPage) goTo(onPage)
         focused = panel
         launcherOpen = false
         dev.superair.glasses.Home.endSearch()
@@ -182,7 +194,7 @@ object Air {
     }
 
     fun surfaceGone(panel: PanelState) {
-        if (dev.superair.mac.MacScreen.owns(panel)) { dev.superair.mac.MacScreen.surfaceGone(); return }
+        if (dev.superair.mac.MacScreen.owns(panel)) { dev.superair.mac.MacScreen.surfaceGone(panel); return }
         val host = host ?: return
         if (panel.remoteId < 0) return
         // Null parks the display on a tiny reader. Never leave it with no surface at all.
@@ -192,33 +204,142 @@ object Air {
     fun close(panel: PanelState) {
         if (dev.superair.mac.MacScreen.owns(panel)) dev.superair.mac.MacScreen.closed(panel)
         else runCatching { host?.closePanel(panel.remoteId) }
-        panels.remove(panel)
-        if (fullscreen == panel) fullscreen = null
-        if (focused == panel) {
-            focused = panels.lastOrNull()
+        forget(panel)
+    }
+
+    /** Off the desk: its fullscreen page goes, and the page in view stays the one it was. */
+    private fun forget(panel: PanelState) {
+        val fullAt = fulls.indexOf(panel)
+        if (fullAt >= 0) {
+            val viewing = page == GRID_PAGES + fullAt
+            fulls.removeAt(fullAt)
+            if (viewing) goTo(panel.page, announce = false) else if (page > GRID_PAGES + fullAt) page -= 1
         }
+        panels.remove(panel)
+        if (focused == panel) focused = onPage().lastOrNull { !it.hidden }
         if (panels.isEmpty()) launcherOpen = true
     }
 
+    /**
+     * A tap on the miniature, on the cover or the iPhone: a hidden app comes back and takes focus,
+     * the focused one hides (not a fullscreen one), and any other takes focus.
+     */
+    fun tap(panel: PanelState) {
+        when {
+            panel.hidden -> focus(panel)
+            focused == panel && !panel.full -> hide(panel)
+            else -> focus(panel)
+        }
+    }
+
+    /** Off the glasses, still on the desk: focus moves to the app shown last. */
+    fun hide(panel: PanelState) {
+        if (panel.full) return
+        panel.hidden = true
+        if (focused == panel) focused = onPage().lastOrNull { !it.hidden }
+    }
+
+    /** Focus, shown, and its page in view. */
     fun focus(panel: PanelState) {
+        panel.hidden = false
+        val its = pageOf(panel)
+        if (page != its) goTo(its)
         focused = panel
         if (panel.remoteId >= 0) runCatching { host?.focusPanel(panel.remoteId) }
         // Draw it last, so a panel you just picked up is the one on top.
         if (panels.lastOrNull() != panel && panels.remove(panel)) panels.add(panel)
     }
 
+    // ------------------------------------------------------------------ pages
+
     /**
-     * The app filling the whole glasses, if any. Its place in the grid is kept, so leaving
-     * fullscreen puts it back exactly where it was.
+     * The desk's pages: three grids, Left, Home and Right, then a page for each fullscreen app,
+     * in the order they were made fullscreen. The glasses show one page at a time; the apps on
+     * the others keep running, out of sight.
      */
-    var fullscreen: PanelState? by mutableStateOf(null)
+    const val LEFT = 0
+    const val HOME = 1
+    const val RIGHT = 2
+    const val GRID_PAGES = 3
+
+    /** The page in view. */
+    var page: Int by mutableStateOf(HOME)
+        private set
+    /** The fullscreen apps, each a page after the grid pages. */
+    val fulls = mutableStateListOf<PanelState>()
+    /** The grid page last in view: where new apps go from a fullscreen page. */
+    private var lastGrid = HOME
+    val gridPage: Int get() = if (page < GRID_PAGES) page else lastGrid
+
+    val pageCount: Int get() = GRID_PAGES + fulls.size
+
+    fun pageName(i: Int = page): String = when (i) {
+        LEFT -> "Left"
+        HOME -> "Home"
+        RIGHT -> "Right"
+        else -> fulls.getOrNull(i - GRID_PAGES)?.app?.label ?: ""
+    }
+
+    /** The fullscreen app whose page is in view, if one is. */
+    val fullscreen: PanelState? get() = fulls.getOrNull(page - GRID_PAGES)
+
+    private fun pageOf(panel: PanelState) = if (panel.full) GRID_PAGES + fulls.indexOf(panel) else panel.page
+
+    /** The apps on the page in view, hidden ones too (the miniature shows them, dimmed). */
+    fun onPage(): List<PanelState> = fullscreen?.let { listOf(it) } ?: panels.filter { it.page == page && !it.full }
+
+    /** What the glasses show: the page's apps that are not hidden. */
+    fun shown(): List<PanelState> = onPage().filter { !it.hidden }
+
+    fun goTo(target: Int, announce: Boolean = true) {
+        val to = target.coerceIn(0, pageCount - 1)
+        if (to < GRID_PAGES) lastGrid = to
+        if (to == page) return
+        page = to
+        focused = shown().lastOrNull()
+        if (announce) say(pageName(to))
+    }
+
+    /** The arrows beside the miniature. */
+    fun turn(by: Int) = goTo(page + by)
+
+    /**
+     * An app carried onto an arrow: to the grid page that way, which comes into view with it. It
+     * keeps its cells if they are free there, or takes the first free ones of its size; with none
+     * free it keeps its cells anyway, over what is there, as a drag would leave it.
+     */
+    fun moveToPage(panel: PanelState, target: Int): Boolean {
+        if (panel.full || target !in 0 until GRID_PAGES || target == panel.page) return false
+        val taken = panels.filter { it.page == target && it != panel && !it.full }.map { it.place }
+        if (taken.any { it overlaps panel.place }) {
+            grid.freeSpot(taken, panel.place.spanX, panel.place.spanY)?.let { panel.place = it }
+        }
+        panel.page = target
+        panel.hidden = false
+        goTo(target)
+        focused = panel
+        return true
+    }
 
     /** Where a panel is drawn: its cells, or the whole canvas while it is fullscreen. */
     fun boundsOf(panel: PanelState): Rect =
-        if (fullscreen == panel) Rect(0, 0, canvas.first, canvas.second) else grid.bounds(panel.place)
+        if (panel.full) Rect(0, 0, canvas.first, canvas.second) else grid.bounds(panel.place)
 
+    /** Fullscreen on a page of its own, and there; or back to its cells, and its page. */
     fun toggleFullscreen(panel: PanelState) {
-        fullscreen = if (fullscreen == panel) null else panel
+        panel.hidden = false
+        if (panel.full) {
+            val at = fulls.indexOf(panel)
+            fulls.remove(panel)
+            panel.full = false
+            if (page > GRID_PAGES + at) page -= 1
+            page = panel.page.also { lastGrid = it }
+        } else {
+            panel.full = true
+            fulls.add(panel)
+            page = GRID_PAGES + fulls.size - 1
+        }
+        focused = panel
         focus(panel)
     }
 
@@ -228,16 +349,27 @@ object Air {
 
     /** Set a panel's footprint outright, which is what the size chooser asks for. */
     fun resizeTo(panel: PanelState, spanX: Int, spanY: Int) {
-        panel.place = grid.clamp(panel.place.copy(spanX = spanX, spanY = spanY))
+        val (minX, minY) = smallest(panel)
+        panel.place = grid.clamp(panel.place.copy(spanX = spanX.coerceAtLeast(minX), spanY = spanY.coerceAtLeast(minY)))
     }
+
+    /** The fewest cells a panel can have: one, or more for the Mac, whose screen needs the room. */
+    fun smallest(panel: PanelState): Pair<Int, Int> =
+        if (dev.superair.mac.MacScreen.isScreen(panel)) dev.superair.mac.MacScreen.SMALLEST else 1 to 1
 
     /** Grow or shrink the focused panel inside the grid. */
     fun resize(panel: PanelState, dx: Int, dy: Int) {
         val current = panel.place
         panel.place = grid.clamp(current.copy(
-            spanX = (current.spanX + dx).coerceIn(1, Grid.COLUMNS),
-            spanY = (current.spanY + dy).coerceIn(1, Grid.ROWS),
+            spanX = (current.spanX + dx).coerceIn(smallest(panel).first, Grid.COLUMNS),
+            spanY = (current.spanY + dy).coerceIn(smallest(panel).second, Grid.ROWS),
         ))
+    }
+
+    /** A line at the bottom of the view for a few seconds. */
+    fun say(text: String) {
+        message = text
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (message == text) message = null }, 3_000)
     }
 
     private fun post(block: () -> Unit) {

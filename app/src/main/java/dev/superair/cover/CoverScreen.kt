@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,6 +51,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
@@ -193,6 +195,16 @@ private fun Header(glasses: Boolean) {
         Box(Modifier.padding(start = 8.dp).size(7.dp).clip(pill)
             .background(if (glasses) HudTheme.accent else HudTheme.inkFaint))
         Spacer(Modifier.weight(1f))
+        // The page in view, and a dot for each page: Left, Home, Right, then the fullscreen apps.
+        if (Air.host != null) {
+            BasicText(Air.pageName().uppercase(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = HudTheme.mont(10f, tracking = 2f, color = HudTheme.accent),
+                modifier = Modifier.padding(end = 8.dp).widthIn(max = 120.dp))
+            for (i in 0 until Air.pageCount) Box(Modifier.padding(horizontal = 2.dp)
+                .size(if (i == Air.page) 6.dp else 4.dp).clip(pill)
+                .background(if (i == Air.page) HudTheme.accent else if (i >= Air.GRID_PAGES) HudTheme.inkDim else HudTheme.inkFaint))
+            Spacer(Modifier.width(10.dp))
+        }
         val count = Air.panels.size
         BasicText(when {
             Air.host == null -> "STARTING"
@@ -209,6 +221,33 @@ private fun Header(glasses: Boolean) {
  */
 @Composable
 private fun Miniature(modifier: Modifier, openApps: () -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        PageArrow(left = true)
+        Desk(Modifier.weight(1f).fillMaxHeight(), openApps)
+        PageArrow(left = false)
+    }
+}
+
+private val ARROW_WIDTH = 30.dp
+/** How long an app is held on an arrow before it goes to that page. */
+private const val PAGE_HOLD_MS = 450L
+
+/** Beside the miniature: the desk's page to the left or the right, dim where there is none. */
+@Composable
+private fun PageArrow(left: Boolean) {
+    val view = LocalView.current
+    val can = if (left) Air.page > 0 else Air.page < Air.pageCount - 1
+    Box(Modifier.width(ARROW_WIDTH).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = can) { view.tick(); Air.turn(if (left) -1 else 1) },
+        contentAlignment = Alignment.Center) {
+        Image(if (left) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight, if (left) "Page to the left" else "Page to the right",
+            Modifier.size(26.dp).alpha(if (can) 1f else 0.25f), colorFilter = ColorFilter.tint(HudTheme.inkDim))
+    }
+}
+
+/** The page in view: its grid, or one fullscreen app filling it. */
+@Composable
+private fun Desk(modifier: Modifier, openApps: () -> Unit) {
     val view = LocalView.current
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
@@ -228,13 +267,15 @@ private fun Miniature(modifier: Modifier, openApps: () -> Unit) {
         var lifted by remember { mutableStateOf<PanelState?>(null) }
         var hint by remember { mutableStateOf<String?>(null) }
         var closing by remember { mutableStateOf(false) }
-        for (panel in Air.panels) {
-            val p = panel.place
+        // A fullscreen app's page is all of it.
+        fun cells(panel: PanelState) = if (panel.full) Place(0, 0, Grid.COLUMNS, Grid.ROWS) else panel.place
+        for (panel in Air.onPage()) {
+            val p = cells(panel)
             val focused = Air.focused == panel
             val doomed = closing && lifted == panel
             Box(Modifier.offset(x = (cellW + gap) * p.column, y = (cellH + gap) * p.row)
                 .size(cellW * p.spanX + gap * (p.spanX - 1), cellH * p.spanY + gap * (p.spanY - 1))
-                .alpha(if (doomed) 0.45f else 1f)
+                .alpha(if (doomed) 0.45f else if (panel.hidden) 0.38f else 1f)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (doomed) Color(0xFF3A1714) else Color(0xFF242424))
                 .border(if (lifted == panel) 2.dp else 1.dp,
@@ -243,8 +284,11 @@ private fun Miniature(modifier: Modifier, openApps: () -> Unit) {
                 // The bar along the top, as TheHud marks what is on the glasses.
                 Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(2.5.dp)
                     .background(if (focused) HudTheme.accent else HudTheme.inkFaint, pill))
-                AppIcon(panel.app, Modifier.align(Alignment.Center).size(if (p.spanY > 1) 28.dp else 20.dp))
-                if (Air.fullscreen == panel) BasicText("FULL", style = HudTheme.mont(8f, tracking = 1.5f, color = HudTheme.accent),
+                val iconSize = if (p.spanY > 1) 28.dp else 20.dp
+                val macIcon = dev.superair.mac.MacScreen.iconOf(panel)
+                if (macIcon != null) androidx.compose.foundation.Image(macIcon, panel.app.label, Modifier.align(Alignment.Center).size(iconSize))
+                else AppIcon(panel.app, Modifier.align(Alignment.Center).size(iconSize))
+                if (panel.full) BasicText("FULL", style = HudTheme.mont(8f, tracking = 1.5f, color = HudTheme.accent),
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
                 if (p.spanX > 1) BasicText(panel.app.label.uppercase(),
                     style = HudTheme.mont(8.5f, tracking = 1f, color = if (focused) HudTheme.ink else HudTheme.inkDim),
@@ -261,13 +305,15 @@ private fun Miniature(modifier: Modifier, openApps: () -> Unit) {
 
         // One gesture layer over the whole miniature. On an app: a quick drag moves it, a hold and
         // then a drag sizes it (its top-left corner stays, the finger is the far corner), and a drag
-        // off the grid closes it. On an empty cell: a tap opens Home.
+        // off the grid closes it; held on an arrow, it goes to the page that way. On an empty cell:
+        // a tap opens Home.
         val outside = with(density) { 22.dp.toPx() }
+        val arrow = with(density) { ARROW_WIDTH.toPx() }
         Box(Modifier.fillMaxSize().pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val (c0, r0) = cellAt(down.position.x, down.position.y)
-                val panel = Air.panels.lastOrNull { it.place.overlaps(Place(c0, r0, 1, 1)) }
+                val panel = Air.onPage().lastOrNull { cells(it).overlaps(Place(c0, r0, 1, 1)) }
                 val result: String? = withTimeoutOrNull(380L) {
                     var outcome = "up"
                     while (true) {
@@ -285,42 +331,74 @@ private fun Miniature(modifier: Modifier, openApps: () -> Unit) {
                     val second = withTimeoutOrNull(260L) { awaitFirstDown(requireUnconsumed = false) }
                     val again = second?.let { d ->
                         val (c, r) = cellAt(d.position.x, d.position.y)
-                        panel.place.overlaps(Place(c, r, 1, 1))
+                        cells(panel).overlaps(Place(c, r, 1, 1))
                     } == true
                     if (again) {
                         view.thud()
                         Air.toggleFullscreen(panel)
                     } else {
-                        // One tap: on the fullscreen app it puts it back; on any other app it
-                        // ends the fullscreen and focuses that one.
-                        if (Air.fullscreen != null) Air.fullscreen = null
-                        Air.focus(panel)
+                        // One tap: a hidden app comes back, the focused one hides, any other
+                        // takes focus; a fullscreen ends.
+                        Air.tap(panel)
                     }
                     return@awaitEachGesture
                 }
                 if (panel == null) return@awaitEachGesture
-                val sizing = result == null
+                // A fullscreen app is not moved or sized; dragged off, it still closes.
+                val sizing = result == null && !panel.full
                 lifted = panel
                 Air.focus(panel)
                 view.thud()
                 val grabColumn = c0 - panel.place.column
                 val grabRow = r0 - panel.place.row
                 if (sizing) hint = "${panel.place.spanX} × ${panel.place.spanY}"
+                // The arrow it is held on (-1, 1, or 0 for none), and since when.
+                var side = 0
+                var since = 0L
                 while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull() ?: break
+                    val event = if (side != 0) {
+                        withTimeoutOrNull((since + PAGE_HOLD_MS - System.currentTimeMillis()).coerceAtLeast(1)) { awaitPointerEvent() }
+                    } else awaitPointerEvent()
+                    if (event == null) {
+                        // Held long enough: over to that page, and on again after another wait.
+                        if (Air.moveToPage(panel, panel.page + side)) view.thud()
+                        since = System.currentTimeMillis()
+                        val further = panel.page + side
+                        if (further !in 0 until Air.GRID_PAGES) side = 0
+                        hint = if (side != 0) "TO ${Air.pageName(further).uppercase()}" else null
+                        continue
+                    }
+                    val change = event.changes.firstOrNull() ?: break
                     if (!change.pressed) break
                     val at = change.position
                     val (c, r) = cellAt(at.x, at.y)
                     if (sizing) {
-                        val w = (c - panel.place.column + 1).coerceIn(1, Grid.COLUMNS - panel.place.column)
-                        val h = (r - panel.place.row + 1).coerceIn(1, Grid.ROWS - panel.place.row)
+                        val (minW, minH) = Air.smallest(panel)
+                        val w = (c - panel.place.column + 1).coerceAtMost(Grid.COLUMNS - panel.place.column).coerceAtLeast(minW)
+                        val h = (r - panel.place.row + 1).coerceAtMost(Grid.ROWS - panel.place.row).coerceAtLeast(minH)
                         if (w != panel.place.spanX || h != panel.place.spanY) { Air.resizeTo(panel, w, h); view.tick() }
-                        hint = "$w × $h"
+                        hint = "${panel.place.spanX} × ${panel.place.spanY}"
                     } else {
-                        val off = at.x < -outside || at.y < -outside || at.x > size.width + outside || at.y > size.height + outside
+                        val within = at.y >= -outside && at.y <= size.height + outside
+                        val off = !within || at.x < -(arrow + outside) || at.x > size.width + arrow + outside
+                        val over = when {
+                            off || panel.full -> 0
+                            at.x < 0 -> -1
+                            at.x > size.width -> 1
+                            else -> 0
+                        }.takeIf { panel.page + it in 0 until Air.GRID_PAGES } ?: 0
+                        if (over != side) {
+                            side = over
+                            since = System.currentTimeMillis()
+                            if (over != 0) view.tick()
+                        }
                         if (off != closing) { closing = off; view.tick() }
-                        hint = if (off) "RELEASE TO CLOSE" else null
-                        if (!off) {
+                        hint = when {
+                            off -> "RELEASE TO CLOSE"
+                            side != 0 -> "TO ${Air.pageName(panel.page + side).uppercase()}"
+                            else -> null
+                        }
+                        if (!off && side == 0 && !panel.full) {
                             val place = panel.place.copy(column = c - grabColumn, row = r - grabRow)
                             if (place != panel.place) { Air.place(panel, place); view.tick() }
                         }

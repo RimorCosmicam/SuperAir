@@ -77,9 +77,28 @@ final class Fake: @unchecked Sendable {
                     if m["t"] as? String == "show" { self.send(["t": "want", "w": width, "h": height]) }
                 } else if let head = VideoHead(plain) {
                     self.video(head, plain.dropFirst(VideoHead.size))
+                } else if plain.first == UInt8(ascii: "A"), plain.count > 6 {
+                    self.sound(plain)
                 }
                 self.read()
             }
+        }
+    }
+
+    var soundFrames = 0, soundSamples = 0, soundPeak: Int16 = 0, soundRate = 0, soundChannels = 0
+
+    /// An 'A' frame: channels, rate, then 16-bit PCM. Counted, with the loudest sample.
+    func sound(_ frame: Data) {
+        let bytes = [UInt8](frame)
+        soundChannels = Int(bytes[1])
+        soundRate = Int(bytes[2]) << 24 | Int(bytes[3]) << 16 | Int(bytes[4]) << 8 | Int(bytes[5])
+        soundFrames += 1
+        var i = 6
+        while i + 1 < bytes.count {
+            let v = Int16(bitPattern: UInt16(bytes[i]) | UInt16(bytes[i + 1]) << 8)
+            soundPeak = max(soundPeak, v == .min ? .max : abs(v))
+            soundSamples += 1
+            i += 2
         }
     }
 
@@ -182,6 +201,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
         let mbps = elapsed > 0 ? Double(fake.bytes) * 8 / elapsed / 1_000_000 : 0
         print(String(format: "frames %d (key %d), %.1f fps, %.2f Mbit/s, picture %@", fake.frames, fake.keys, fps, mbps,
                      fake.wrotePicture ? "yes" : "no"))
+        print("sound frames \(fake.soundFrames), \(fake.soundSamples) samples, \(fake.soundChannels) ch at \(fake.soundRate) Hz, peak \(fake.soundPeak)")
         exit(fake.wrotePicture ? 0 : 1)
     }
 }

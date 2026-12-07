@@ -86,6 +86,9 @@ struct PadView: View {
             remote.send(RemoteWire.home(action))
         case let .panel(id, action):
             remote.send(RemoteWire.panel(id, action))
+        case let .page(by):
+            Haptics.tick()
+            remote.send(RemoteWire.action(by < 0 ? "prev" : "next"))
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }

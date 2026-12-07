@@ -19,3 +19,6 @@ keystore.properties
 
 # Claude Code's local settings
 .claude/settings.local.json
+
+# Written by the audio driver build into the vendored source
+mac/Driver/vendor/libASPL/compile_commands.json

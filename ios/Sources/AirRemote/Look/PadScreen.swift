@@ -54,6 +54,8 @@ public enum PadEvent: Sendable {
     /// A tap on an empty cell: Home on the glasses.
     case apps
     case panel(Int64, PanelAction)
+    /// The arrows beside the miniature: the desk's page to the left (-1) or the right (1).
+    case page(Int)
     /// The APPS tab's taps, each the cover's own call on the Flip.
     case launcher(HomeAction)
 }
@@ -80,8 +82,13 @@ public struct PadScreen<TouchLayer: View>: View {
             if model.mode != .apps || !model.usable {
                 VStack(spacing: 8) {
                     header
-                    Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable) { event in
-                        send(event)
+                    HStack(spacing: 0) {
+                        pageArrow(-1)
+                        Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable,
+                                  page: model.state.page) { event in
+                            send(event)
+                        }
+                        pageArrow(1)
                     }
                     .frame(height: 96)
                 }
@@ -111,6 +118,17 @@ public struct PadScreen<TouchLayer: View>: View {
             Circle().fill(model.usable ? Look.accent : Look.inkFaint).frame(width: 7, height: 7)
                 .padding(.leading, 8)
             Spacer(minLength: 8)
+            if model.usable {
+                // The page in view, and a dot for each page.
+                Caps(model.state.pageName, size: 10, tracking: 2, color: Look.accent)
+                    .lineLimit(1).frame(maxWidth: 110, alignment: .trailing).padding(.trailing, 8)
+                ForEach(0..<max(model.state.pages, 1), id: \.self) { i in
+                    Circle().fill(i == model.state.page ? Look.accent : i >= 3 ? Look.inkDim : Look.inkFaint)
+                        .frame(width: i == model.state.page ? 6 : 4, height: i == model.state.page ? 6 : 4)
+                        .padding(.horizontal, 2)
+                }
+                Spacer().frame(width: 10)
+            }
             Caps(status, size: 10, tracking: 2, color: Look.inkFaint)
         }
         .frame(height: 28)
@@ -126,6 +144,22 @@ public struct PadScreen<TouchLayer: View>: View {
         case 1: return "1 app"
         case let n: return "\(n) apps"
         }
+    }
+
+    /// Beside the miniature: the page to the left or the right, dim where there is none.
+    private func pageArrow(_ by: Int) -> some View {
+        let can = model.usable && (by < 0 ? model.state.page > 0 : model.state.page < model.state.pages - 1)
+        return Button { send(.page(by)) } label: {
+            Image(systemName: by < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Look.inkDim.opacity(can ? 1 : 0.25))
+                .frame(width: 30)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!can)
+        .accessibilityLabel(by < 0 ? "Page to the left" : "Page to the right")
     }
 
     // ------------------------------------------------------------------ tabs
@@ -269,16 +303,24 @@ public struct Miniature: View {
     /// A second tap this soon on the same app is a double tap.
     static let doubleTime: TimeInterval = 0.26
 
+    /// The arrows beside it, which an app carried onto and held there goes over.
+    static let arrowWidth: CGFloat = 30
+    static let pageHold: TimeInterval = 0.45
+    static let gridPages = ["Left", "Home", "Right"]
+
     var apps: [RemoteState.App]
     var icons: [String: CGImage]
     var enabled: Bool
+    /// The desk's page in view: the grid pages are 0 to 2, fullscreen apps' pages after.
+    var page: Int
     var send: (PadEvent) -> Void
 
-    public init(apps: [RemoteState.App], icons: [String: CGImage] = [:], enabled: Bool = true,
+    public init(apps: [RemoteState.App], icons: [String: CGImage] = [:], enabled: Bool = true, page: Int = 1,
                 send: @escaping (PadEvent) -> Void = { _ in }) {
         self.apps = apps
         self.icons = icons
         self.enabled = enabled
+        self.page = page
         self.send = send
     }
 
@@ -292,6 +334,8 @@ public struct Miniature: View {
         var mode: Mode = .undecided
         var closing = false
         var last: PanelAction?
+        /// The arrow it is held on: -1, 1, or 0 for none.
+        var side = 0
     }
 
     /// Where this phone last put an app, drawn at once rather than after the Flip's answer: the
@@ -303,6 +347,7 @@ public struct Miniature: View {
     @State private var lastTap: (id: Int64, at: Date)?
     @State private var pendingFocus: Task<Void, Never>?
     @State private var hint: String?
+    @State private var arrowHold: Task<Void, Never>?
 
     public var body: some View {
         GeometryReader { geo in
@@ -399,7 +444,7 @@ public struct Miniature: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
-        .opacity(doomed ? 0.45 : 1)
+        .opacity(doomed ? 0.45 : app.hidden ? 0.38 : 1)
     }
 
     private func cell(_ p: CGPoint, _ step: CGSize) -> (c: Int, r: Int) {
@@ -420,7 +465,8 @@ public struct Miniature: View {
             let started = press?.start
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(Self.holdTime))
-                guard var p = press, p.start == started, p.mode == .undecided, let app = p.app else { return }
+                // A fullscreen app is not sized: it fills its page.
+                guard var p = press, p.start == started, p.mode == .undecided, let app = p.app, !app.full else { return }
                 p.mode = .sizing
                 p.last = .size(columns: app.w, rows: app.h)
                 press = p
@@ -454,10 +500,18 @@ public struct Miniature: View {
         case .moving:
             let outside: CGFloat = 22
             let at = value.location
-            let off = at.x < -outside || at.y < -outside || at.x > size.width + outside || at.y > size.height + outside
+            let within = at.y >= -outside && at.y <= size.height + outside
+            let off = !within || at.x < -(Self.arrowWidth + outside) || at.x > size.width + Self.arrowWidth + outside
+            var over = off || app.full ? 0 : at.x < 0 ? -1 : at.x > size.width ? 1 : 0
+            if page >= Self.gridPages.count || !Self.gridPages.indices.contains(page + over) { over = 0 }
+            if over != p.side {
+                p.side = over
+                arrowHold?.cancel()
+                if over != 0 { Haptic.tick(); holdOnArrow(app.id, over, started: p.start) }
+            }
             if off != p.closing { p.closing = off; Haptic.tick() }
-            hint = off ? "Release to close" : nil
-            if !off {
+            hint = off ? "Release to close" : over != 0 ? "To \(Self.gridPages[page + over])" : nil
+            if !off && over == 0 && !app.full {
                 let column = min(max(c - p.grab.c, 0), Self.columns - app.w)
                 let row = min(max(r - p.grab.r, 0), Self.rows - app.h)
                 if p.last != .place(column: column, row: row) {
@@ -473,7 +527,24 @@ public struct Miniature: View {
         press = p
     }
 
+    /// Held on an arrow long enough: the app goes over to that page, and on again after another wait.
+    private func holdOnArrow(_ id: Int64, _ side: Int, started: Date) {
+        arrowHold = Task { @MainActor in
+            var at = page
+            while true {
+                try? await Task.sleep(for: .seconds(Self.pageHold))
+                guard !Task.isCancelled, let p = press, p.start == started, p.side == side,
+                      Self.gridPages.indices.contains(at + side) else { return }
+                Haptic.thud()
+                send(.panel(id, .turn(by: side)))
+                at += side
+                hint = Self.gridPages.indices.contains(at + side) ? "To \(Self.gridPages[at + side])" : nil
+            }
+        }
+    }
+
     private func ended() {
+        arrowHold?.cancel()
         guard let p = press else { return }
         press = nil
         hint = nil
@@ -498,7 +569,7 @@ public struct Miniature: View {
             pendingFocus = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(Self.doubleTime))
                 guard !Task.isCancelled else { return }
-                send(.panel(app.id, .focus))
+                send(.panel(app.id, .tap))
             }
         case .moving where p.closing:
             if let app = p.app {

@@ -60,7 +60,7 @@ object Pointer {
 
     /** The topmost panel under the cursor. Panels are drawn in order, so the last one wins. */
     fun overPanel(): PanelState? =
-        Air.panels.lastOrNull { Air.boundsOf(it).contains(x to y) }
+        Air.shown().lastOrNull { Air.boundsOf(it).contains(x to y) }
 
     /** The press went to SuperAir's own controls on the glasses, not to an app. */
     private var pressedOurs = false
@@ -128,7 +128,7 @@ object Pointer {
         wake()
         if (dev.superair.glasses.Home.type(text)) return
         val panel = Air.focused ?: overPanel() ?: return
-        if (MacScreen.owns(panel)) { MacScreen.text(text); return }
+        if (MacScreen.owns(panel)) { MacScreen.aim(panel); MacScreen.text(text); return }
         if (panel.remoteId >= 0) runCatching { Air.host?.text(panel.remoteId, text) }
     }
 
@@ -136,7 +136,7 @@ object Pointer {
         wake()
         if (dev.superair.glasses.Home.key(code)) return
         val panel = Air.focused ?: overPanel() ?: return
-        if (MacScreen.owns(panel)) { MacScreen.key(code, meta); return }
+        if (MacScreen.owns(panel)) { MacScreen.aim(panel); MacScreen.key(code, meta); return }
         if (panel.remoteId < 0) return
         runCatching {
             Air.host?.key(panel.remoteId, true, code, meta)
@@ -162,6 +162,7 @@ object Pointer {
     private inline fun send(panel: PanelState, mac: (Float, Float) -> Unit, block: (IAirHost, Int, Float, Float) -> Unit) {
         val bounds = Air.boundsOf(panel)
         if (MacScreen.owns(panel)) {
+            MacScreen.aim(panel)
             mac((x - bounds.x) / bounds.width, (y - bounds.y) / bounds.height)
             return
         }

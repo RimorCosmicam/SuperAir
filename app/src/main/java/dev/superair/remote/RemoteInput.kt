@@ -1,9 +1,11 @@
 package dev.superair.remote
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import dev.superair.Air
+import dev.superair.Grid
 import dev.superair.Pointer
 import dev.superair.glasses.GlassesPresenter
 import dev.superair.glasses.Battery
@@ -94,6 +96,9 @@ object RemoteInput {
             "recenter" -> dev.superair.head.HeadTracker.recenter()
             // Remote's MOVE: pick up the app under the cursor, and put it down again.
             "move" -> if (Pointer.carrying != null) Pointer.drop() else Pointer.grab()
+            // The arrows beside the miniature: the desk's page to the left or the right.
+            "prev" -> Air.turn(-1)
+            "next" -> Air.turn(1)
         }
     }
 
@@ -105,8 +110,11 @@ object RemoteInput {
     private fun panel(o: JSONObject) {
         val panel = Air.panels.firstOrNull { it.key == o.optLong("id", -1) } ?: return
         when (o.optString("a")) {
-            "focus" -> { if (Air.fullscreen != null) Air.fullscreen = null; Air.focus(panel) }
+            "focus" -> Air.focus(panel)
+            "tap" -> Air.tap(panel)
             "full" -> Air.toggleFullscreen(panel)
+            // Carried onto an arrow: to the grid page that way.
+            "turn" -> Air.moveToPage(panel, panel.page + o.optInt("by"))
             "close" -> Air.close(panel)
             "place" -> Air.place(panel, panel.place.copy(column = o.optInt("c"), row = o.optInt("r")))
             "size" -> Air.resizeTo(panel, o.optInt("w", 1).coerceAtLeast(1), o.optInt("h", 1).coerceAtLeast(1))
@@ -219,11 +227,18 @@ object RemoteInput {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { stateChanged() }; return }
         if (RemoteServer.peer == null) return
         val apps = JSONArray()
-        for (p in Air.panels) {
-            sendIcon(p.app.pkg)
-            apps.put(JSONObject().put("id", p.key).put("label", p.app.label).put("pkg", p.app.pkg)
-                .put("focused", Air.focused == p).put("full", Air.fullscreen == p)
-                .put("x", p.place.column).put("y", p.place.row).put("w", p.place.spanX).put("h", p.place.spanY))
+        // The page in view: a fullscreen app fills the miniature.
+        for (p in Air.onPage()) {
+            // A Mac window's icon is its Mac app's, named by that app.
+            val mac = dev.superair.mac.MacScreen.iconOf(p)
+            val pkg = dev.superair.mac.MacScreen.bundleOf(p)?.let { "mac:$it" } ?: p.app.pkg
+            if (mac != null) sendIcon(pkg, mac.asAndroidBitmap()) else sendIcon(pkg)
+            apps.put(JSONObject().put("id", p.key).put("label", p.app.label).put("pkg", pkg)
+                .put("focused", Air.focused == p).put("full", p.full).put("hidden", p.hidden)
+                .apply {
+                    if (p.full) put("x", 0).put("y", 0).put("w", Grid.COLUMNS).put("h", Grid.ROWS)
+                    else put("x", p.place.column).put("y", p.place.row).put("w", p.place.spanX).put("h", p.place.spanY)
+                })
         }
         val state = JSONObject().put("t", "state")
             .put("glasses", GlassesPresenter.attached)
@@ -231,6 +246,7 @@ object RemoteInput {
             .put("carrying", Pointer.carrying != null)
             .put("typing", Home.searching || Home.renaming != null)
             .put("apps", apps)
+            .put("page", Air.page).put("pages", Air.pageCount).put("pageName", Air.pageName())
         val home = homeState()
         val homeText = home.toString()
         if (homeText != lastHome) { lastHome = homeText; RemoteServer.send(home) }
@@ -243,11 +259,11 @@ object RemoteInput {
     private val iconsSent = HashSet<String>()
 
     /** Each app's icon goes across once a connection, before the first state that names it. */
-    private fun sendIcon(pkg: String) {
+    private fun sendIcon(pkg: String, given: android.graphics.Bitmap? = null) {
         if (!iconsSent.add(pkg)) return
         val context = RemoteServer.context ?: return
         val png = runCatching {
-            val bitmap = context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
+            val bitmap = given ?: context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
             java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                 .toByteArray()
         }.getOrNull() ?: return

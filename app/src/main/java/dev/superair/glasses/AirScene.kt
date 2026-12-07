@@ -53,7 +53,7 @@ fun AirScene() {
         // Keyed by panel, never by position. Focus moves a panel to the end of the list so it draws
         // on top; unkeyed, each slot kept its SurfaceView (and the app display bound to it) while
         // taking the next panel's cell, so focusing one app swapped the apps' places and sizes.
-        for (panel in Air.panels) key(panel.key) {
+        for (panel in Air.shown()) key(panel.key) {
             val bounds = Air.boundsOf(panel)
             Box(
                 Modifier
@@ -65,7 +65,7 @@ fun AirScene() {
                 if (error == null) {
                     PanelSurface(panel, panelDpi, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
                     // The Mac's panel says what it is waiting for, rather than staying black.
-                    if (dev.superair.mac.MacScreen.owns(panel)) {
+                    if (dev.superair.mac.MacScreen.isScreen(panel)) {
                         val mac = dev.superair.mac.MacScreen
                         val line = mac.note ?: when {
                             mac.peer == null -> "Waiting for the Mac: open SuperAir there"

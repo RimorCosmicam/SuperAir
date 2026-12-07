@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>SuperAir plays this Mac's sound on the glasses, as headphones.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>SuperAir reads the pairing code on the Flip's cover with the camera.</string>
 	<key>NSLocalNetworkUsageDescription</key>

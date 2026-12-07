@@ -277,6 +277,74 @@ final class Host extends IAirHost.Stub {
         }
     }
 
+    // ------------------------------------------------------------------ the microphone
+
+    private Thread mic;
+
+    /**
+     * Records the glasses' microphone into the pipe: the USB headset's input when the glasses are
+     * one, the phone's own otherwise. Ten milliseconds at a time, until told to stop or the app
+     * closes its end.
+     */
+    @Override public synchronized void openMic(android.os.ParcelFileDescriptor out, int rate) {
+        closeMic();
+        Thread t = new Thread(() -> record(out, rate), "superair-mic");
+        mic = t;
+        t.start();
+    }
+
+    @Override public synchronized void closeMic() {
+        Thread t = mic;
+        mic = null;
+        if (t != null) t.interrupt();
+    }
+
+    private void record(android.os.ParcelFileDescriptor out, int rate) {
+        android.media.AudioRecord record = null;
+        try (java.io.FileOutputStream stream = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(out)) {
+            android.media.AudioFormat format = new android.media.AudioFormat.Builder()
+                    .setSampleRate(rate)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_IN_MONO)
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .build();
+            int min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT);
+            record = new android.media.AudioRecord.Builder()
+                    .setContext(Sys.context())
+                    .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(Math.max(min * 2, rate / 5 * 2))
+                    .build();
+            android.media.AudioManager audio = Sys.context().getSystemService(android.media.AudioManager.class);
+            for (android.media.AudioDeviceInfo d : audio.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)) {
+                if (d.getType() == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                        || d.getType() == android.media.AudioDeviceInfo.TYPE_USB_DEVICE) {
+                    record.setPreferredDevice(d);
+                    Log.d("mic: " + d.getProductName());
+                    break;
+                }
+            }
+            record.startRecording();
+            Log.d("mic on, " + rate + " Hz");
+            byte[] chunk = new byte[rate / 100 * 2];
+            while (!Thread.currentThread().isInterrupted()) {
+                int n = record.read(chunk, 0, chunk.length);
+                if (n < 0) break;
+                if (n > 0) stream.write(chunk, 0, n);
+            }
+        } catch (java.io.IOException closed) {
+            // The app closed its end: it no longer wants the mic.
+        } catch (Throwable t) {
+            Log.e("mic failed", t);
+        } finally {
+            if (record != null) {
+                try { record.stop(); } catch (Throwable ignored) { }
+                record.release();
+            }
+            Log.d("mic off");
+        }
+    }
+
     @Override public void wakeCover() {
         if (!coverDark) return;
         coverDark = false;

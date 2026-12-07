@@ -1,6 +1,11 @@
 package dev.superair.mac
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -16,10 +21,12 @@ import android.view.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
 import dev.superair.Air
 import dev.superair.AppEntry
 import dev.superair.PanelState
 import dev.superair.Place
+import dev.superair.glasses.Battery
 import dev.superair.remote.RemoteServer
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -61,6 +68,8 @@ object MacScreen {
     private const val TAG = "SuperAirMac"
 
     val entry = AppEntry("MacBook", PKG, "")
+    /** A window of the Mac's: its id is the entry's activity. */
+    const val WINDOW_PKG = "dev.superair.mac.window"
 
     /** The Mac's name while it is connected. */
     var peer: String? by mutableStateOf(null)
@@ -83,16 +92,98 @@ object MacScreen {
         open()
     }
 
+    /** The fewest cells the Mac's panel takes: below this a Mac's screen is too cramped to use. */
+    val SMALLEST = 2 to 2
+
+    /**
+     * Where it was last, or four columns by three in the middle: a column free on each side for
+     * apps beside it.
+     */
     private fun open() {
         if (panel() != null) return
-        val panel = Air.open(entry, listOf(6 to 3, 4 to 3, 3 to 3, 2 to 3, 2 to 2), lastPlace) ?: return
+        val panel = Air.open(entry, listOf(4 to 3, 3 to 3, 2 to 3, 2 to 2), lastPlace ?: Place(1, 0, 4, 3)) ?: return
         Air.focus(panel)
         waiting = true
         note = null
     }
 
-    fun owns(panel: PanelState) = panel.app.pkg == PKG
-    private fun panel(): PanelState? = Air.panels.firstOrNull(::owns)
+    /** The Mac's screen, or one of its windows. */
+    fun owns(panel: PanelState) = panel.app.pkg == PKG || panel.app.pkg == WINDOW_PKG
+    fun isScreen(panel: PanelState) = panel.app.pkg == PKG
+    private fun windowOf(panel: PanelState): Int? = if (panel.app.pkg == WINDOW_PKG) panel.app.activity.toIntOrNull() else null
+    private fun windowPanel(id: Int) = Air.panels.firstOrNull { windowOf(it) == id }
+
+    // ------------------------------------------------------------------ the Mac's windows
+
+    /** A window on the Mac, as it lists them. */
+    data class Window(val id: Int, val app: String, val title: String, val bundle: String)
+
+    /** The Mac's windows, as it last listed them, while the list is open on Home. */
+    var windows: List<Window> by mutableStateOf(emptyList())
+        private set
+    /** Its apps' icons, by bundle id. */
+    val icons = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
+    /** The list of the Mac's windows is open on Home. */
+    var picking: Boolean by mutableStateOf(false)
+    /** Asked for, not yet come. */
+    var listing: Boolean by mutableStateOf(false)
+        private set
+
+    /** Home's windows tool: the list of the Mac's windows, fresh from the Mac. */
+    fun pickWindow() {
+        picking = true
+        listing = true
+        send(JSONObject().put("t", "windows"))
+    }
+
+    /** A window onto the desk, an app of its own; one already there is brought forward instead. */
+    fun openWindow(window: Window) {
+        picking = false
+        windowPanel(window.id)?.let { Air.focus(it); Air.launcherOpen = false; return }
+        val label = window.title.ifEmpty { window.app }
+        val panel = Air.open(AppEntry(label, WINDOW_PKG, window.id.toString()), listOf(3 to 3, 2 to 3, 2 to 2, 1 to 1)) ?: return
+        Air.focus(panel)
+        bundles[window.id] = window.bundle
+    }
+
+    /** Which app each open window is, for its icon on the cover. */
+    private val bundles = HashMap<Int, String>()
+    fun iconOf(panel: PanelState) = bundleOf(panel)?.let { icons[it] }
+    fun bundleOf(panel: PanelState) = windowOf(panel)?.let { bundles[it] }
+
+    private fun listed(message: JSONObject) {
+        message.optJSONObject("icons")?.let { icons ->
+            for (bundle in icons.keys()) {
+                val bytes = runCatching { Base64.decode(icons.getString(bundle), Base64.DEFAULT) }.getOrNull() ?: continue
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let {
+                    this.icons[bundle] = it.asImageBitmap()
+                }
+            }
+        }
+        val list = message.optJSONArray("list") ?: org.json.JSONArray()
+        windows = (0 until list.length()).mapNotNull { i ->
+            val w = list.optJSONObject(i) ?: return@mapNotNull null
+            Window(w.optInt("id"), w.optString("app"), w.optString("title"), w.optString("bundle"))
+        }
+        listing = false
+    }
+
+    /** Each window panel's decoder and the size it asked for, by window id. */
+    private val windowDecoders = java.util.concurrent.ConcurrentHashMap<Int, Decoder>()
+    private val windowSizes = HashMap<Int, Pair<Int, Int>>()
+
+    private fun windowDecoder(id: Int) = windowDecoders.getOrPut(id) { Decoder(id) }
+
+    // ------------------------------------------------------------------ which window input is for
+
+    /** The window the next input is for, or 0 for the Mac's screen. */
+    @Volatile private var aimed = 0
+
+    /** Input is about to go to this panel: the Mac's screen, or one of its windows. */
+    fun aim(panel: PanelState) { aimed = windowOf(panel) ?: 0 }
+
+    private fun aimedAt(message: JSONObject): JSONObject = if (aimed != 0) message.put("win", aimed) else message
+    private fun panel(): PanelState? = Air.panels.firstOrNull(::isScreen)
 
     private val main = Handler(Looper.getMainLooper())
     private val out = Executors.newSingleThreadExecutor()
@@ -109,11 +200,17 @@ object MacScreen {
     private var lastSize: Pair<Int, Int>? = null
     /** Set while the Mac itself is taking its panel away, so closing it is not echoed back. */
     private var closingForMac = false
+    private var watchingBattery = false
 
     // ------------------------------------------------------------------ the server
 
     fun start(context: Context) {
         app = context.applicationContext
+        if (lastPlace == null) lastPlace = prefs()?.getString("place", null)?.split(",")?.mapNotNull { it.toIntOrNull() }
+            ?.takeIf { it.size == 4 }?.let { Place(it[0], it[1], it[2], it[3]) }
+        // The Flip's battery, under the glasses in the Mac's menu bar.
+        Battery.start(context)
+        if (!watchingBattery) { watchingBattery = true; Battery.watch { sendBattery() } }
         if (server != null) return
         thread(name = "mac-server", isDaemon = true) {
             val socket = runCatching { ServerSocket(PORT) }.getOrNull() ?: return@thread
@@ -168,13 +265,20 @@ object MacScreen {
             main.post { peer = name }
             Log.i(TAG, "$name connected")
             send(JSONObject().put("t", "welcome").put("name", Build.MODEL))
+            main.post { sendBattery() }
             // The panel stayed up while the Mac was away: ask for its picture again.
             main.post {
                 val size = lastSize
                 if (panel() != null && size != null) {
                     waiting = true
                     decoder.restart()
-                    send(JSONObject().put("t", "want").put("w", size.first).put("h", size.second))
+                    send(want(size.first, size.second))
+                }
+                // And each window's.
+                for ((id, s) in windowSizes) {
+                    if (windowPanel(id) == null) continue
+                    windowDecoders[id]?.restart()
+                    send(JSONObject().put("t", "window").put("id", id).put("w", s.first).put("h", s.second))
                 }
             }
 
@@ -187,6 +291,11 @@ object MacScreen {
                         main.post { handle(message) }
                     }
                     'V'.code.toByte() -> decoder.frame(frame)
+                    'W'.code.toByte() -> if (frame.size > 5) {
+                        val id = ByteBuffer.wrap(frame, 1, 4).int
+                        windowDecoders[id]?.frame(frame.copyOfRange(5, frame.size))
+                    }
+                    'A'.code.toByte() -> sound.frame(frame)
                 }
             }
         } catch (e: Exception) {
@@ -196,6 +305,8 @@ object MacScreen {
             if (client === s) {
                 client = null
                 link = null
+                sound.stop()
+                main.post { micOff() }
                 main.post {
                     peer = null
                     // The Mac went away. Its panel stays, saying so, and fills again when it is back.
@@ -210,7 +321,14 @@ object MacScreen {
             "show" -> open()
             "hide" -> panel()?.let { closingForMac = true; Air.close(it); closingForMac = false }
             "status" -> note = message.optString("text").ifEmpty { null }
+            "windows" -> listed(message)
+            "gone" -> windowPanel(message.optInt("id"))?.let { closingForMac = true; Air.close(it); closingForMac = false }
+            "mic" -> if (message.optBoolean("on")) micOn() else micOff()
         }
+    }
+
+    private fun sendBattery() {
+        if (Battery.level >= 0) send(JSONObject().put("t", "battery").put("level", Battery.level).put("charging", Battery.charging))
     }
 
     /** One message to the Mac, if one is connected. */
@@ -224,19 +342,56 @@ object MacScreen {
 
     // ------------------------------------------------------------------ the panel
 
-    /** The panel's surface exists or changed size: decode into it, and ask the Mac for its pixels. */
+    /**
+     * The panel's surface exists or changed size: decode into it, and ask the Mac for its pixels.
+     * Every size the panel could take goes along, so the Mac's display is made once with all of
+     * them and a resize only switches between them, as a monitor changes resolution: remaking the
+     * display would send its windows back to the MacBook's own screen.
+     */
     fun surface(panel: PanelState, surface: Surface, width: Int, height: Int) {
-        lastPlace = panel.place
+        windowOf(panel)?.let { id ->
+            windowSizes[id] = width to height
+            windowDecoder(id).attach(surface)
+            send(JSONObject().put("t", "window").put("id", id).put("w", width).put("h", height))
+            return
+        }
+        remember(panel.place)
         lastSize = width to height
         decoder.attach(surface)
-        send(JSONObject().put("t", "want").put("w", width).put("h", height))
+        send(want(width, height))
     }
 
-    fun surfaceGone() = decoder.detach()
+    private fun want(width: Int, height: Int): JSONObject {
+        val sizes = org.json.JSONArray()
+        for (x in SMALLEST.first..dev.superair.Grid.COLUMNS) for (y in SMALLEST.second..dev.superair.Grid.ROWS) {
+            val r = Air.grid.bounds(Place(0, 0, x, y))
+            sizes.put(org.json.JSONArray().put(r.width).put(r.height))
+        }
+        return JSONObject().put("t", "want").put("w", width).put("h", height).put("sizes", sizes)
+    }
+
+    private fun prefs() = app?.getSharedPreferences("mac", Context.MODE_PRIVATE)
+
+    private fun remember(place: Place) {
+        lastPlace = place
+        prefs()?.edit()?.putString("place", "${place.column},${place.row},${place.spanX},${place.spanY}")?.apply()
+    }
+
+    fun surfaceGone(panel: PanelState) {
+        val id = windowOf(panel)
+        if (id != null) windowDecoders[id]?.detach() else decoder.detach()
+    }
 
     /** The panel was closed on the glasses or the cover: the Mac stops sending, its display stays. */
     fun closed(panel: PanelState) {
-        lastPlace = panel.place
+        windowOf(panel)?.let { id ->
+            windowSizes.remove(id)
+            bundles.remove(id)
+            windowDecoders.remove(id)?.dispose()
+            if (!closingForMac) send(JSONObject().put("t", "unwindow").put("id", id))
+            return
+        }
+        remember(panel.place)
         lastSize = null
         waiting = false
         note = null
@@ -247,19 +402,19 @@ object MacScreen {
     // ------------------------------------------------------------------ input, in the panel's 0..1
 
     fun mouse(phase: String, x: Float, y: Float) =
-        send(JSONObject().put("t", "mouse").put("p", phase).put("x", x.toDouble()).put("y", y.toDouble()))
+        send(aimedAt(JSONObject().put("t", "mouse").put("p", phase).put("x", x.toDouble()).put("y", y.toDouble())))
 
     fun rightClick(x: Float, y: Float) =
-        send(JSONObject().put("t", "right").put("x", x.toDouble()).put("y", y.toDouble()))
+        send(aimedAt(JSONObject().put("t", "right").put("x", x.toDouble()).put("y", y.toDouble())))
 
     fun scroll(x: Float, y: Float, dx: Float, dy: Float) =
-        send(JSONObject().put("t", "scroll").put("x", x.toDouble()).put("y", y.toDouble())
-            .put("dx", dx.toDouble()).put("dy", dy.toDouble()))
+        send(aimedAt(JSONObject().put("t", "scroll").put("x", x.toDouble()).put("y", y.toDouble())
+            .put("dx", dx.toDouble()).put("dy", dy.toDouble())))
 
-    fun text(text: String) = send(JSONObject().put("t", "text").put("s", text))
+    fun text(text: String) = send(aimedAt(JSONObject().put("t", "text").put("s", text)))
 
     /** An Android key code and meta state; the Mac maps them to its own. */
-    fun key(code: Int, meta: Int) = send(JSONObject().put("t", "key").put("code", code).put("meta", meta))
+    fun key(code: Int, meta: Int) = send(aimedAt(JSONObject().put("t", "key").put("code", code).put("meta", meta)))
 
     // ------------------------------------------------------------------ the decoder
 
@@ -271,10 +426,158 @@ object MacScreen {
      * A new surface or a new size (the Mac changed its display) makes a new codec, which then
      * waits for a key frame; the Mac is asked for one.
      */
-    private class Decoder {
+    private val sound = Sound()
+
+    // ------------------------------------------------------------------ the glasses' microphone
+
+    /** The pipe the shell host records the glasses' microphone into, while the Mac wants it. */
+    private var micPipe: android.os.ParcelFileDescriptor? = null
+
+    /**
+     * Something on the Mac records from "SuperAir Glasses Mic": the shell host records the
+     * glasses' microphone (it may, folded and in the background, where the app may not) into a
+     * pipe, and each hundredth of a second goes to the Mac as an 'M' frame: 'M', the rate, then
+     * 16-bit mono.
+     */
+    private fun micOn() {
+        if (micPipe != null) return
+        val host = Air.host ?: return
+        val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+        runCatching { host.openMic(write, MIC_RATE) }.onFailure {
+            Log.w(TAG, "no mic", it); read.close(); write.close(); return
+        }
+        write.close()
+        micPipe = read
+        thread(name = "mac-mic", isDaemon = true) {
+            val head = ByteBuffer.allocate(5).put('M'.code.toByte()).putInt(MIC_RATE).array()
+            val chunk = ByteArray(MIC_RATE / 100 * 2)
+            runCatching {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { input ->
+                    while (true) {
+                        var got = 0
+                        while (got < chunk.size) {
+                            val n = input.read(chunk, got, chunk.size - got)
+                            if (n < 0) return@use
+                            got += n
+                        }
+                        val l = link ?: return@use
+                        val frame = head + chunk
+                        out.execute { runCatching { l.write(frame) } }
+                    }
+                }
+            }
+            main.post { if (micPipe === read) micPipe = null }
+        }
+        Log.i(TAG, "the Mac is listening to the glasses")
+    }
+
+    private fun micOff() {
+        val pipe = micPipe ?: return
+        micPipe = null
+        runCatching { Air.host?.closeMic() }
+        runCatching { pipe.close() }
+    }
+
+    private const val MIC_RATE = 48_000
+
+    /**
+     * The Mac's sound, played on the glasses (a USB audio device while they are plugged in): the
+     * glasses as the Mac's headphones.
+     *
+     * Each 'A' frame is channels, sample rate and 16-bit PCM, about a hundredth of a second. A
+     * thread writes them to an AudioTrack after a short cushion against Wi-Fi's unevenness; if the
+     * sound ever falls further behind than that, the oldest is dropped, so it stays with the picture.
+     */
+    private class Sound {
+        private val queue = LinkedBlockingQueue<ByteArray>()
+        private val queued = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile private var format = 0 to 0
+        private var track: AudioTrack? = null
+        private var player: Thread? = null
+
+        fun frame(frame: ByteArray) {
+            if (frame.size < 7) return
+            val b = ByteBuffer.wrap(frame)
+            b.get()
+            val channels = b.get().toInt().coerceIn(1, 2)
+            val rate = b.int
+            if (rate !in 8_000..192_000) return
+            val pcm = frame.copyOfRange(6, frame.size)
+            synchronized(this) {
+                if (format != channels to rate || player == null) start(channels, rate)
+            }
+            queue.offer(pcm)
+            queued.addAndGet(pcm.size)
+            // More than about 150 ms waiting: drop from the front.
+            val most = rate * channels * 2 * 150 / 1000
+            while (queued.get() > most) queue.poll()?.let { queued.addAndGet(-it.size) } ?: break
+        }
+
+        @Synchronized private fun start(channels: Int, rate: Int) {
+            stop()
+            format = channels to rate
+            val mask = if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+            val min = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+            val t = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(min * 2, rate * channels * 2 / 25))
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            }.getOrElse { Log.w(TAG, "no audio track", it); return }
+            glasses()?.let { t.setPreferredDevice(it) }
+            track = t
+            // About 40 ms gathered before it starts: enough for Wi-Fi's unevenness, not enough to hear.
+            val cushion = rate * channels * 2 * 40 / 1000
+            player = thread(name = "mac-sound", isDaemon = true) {
+                Thread.currentThread().priority = Thread.MAX_PRIORITY
+                try {
+                    while (queued.get() < cushion) Thread.sleep(5)
+                    t.play()
+                    Log.i(TAG, "playing the Mac's sound, ${rate} Hz ${channels} ch")
+                    while (true) {
+                        val pcm = queue.take()
+                        queued.addAndGet(-pcm.size)
+                        if (t.write(pcm, 0, pcm.size) < 0) break
+                    }
+                } catch (_: InterruptedException) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "sound stopped", e)
+                }
+            }
+        }
+
+        /** The glasses' own speakers, if they are a USB audio device here. */
+        private fun glasses(): AudioDeviceInfo? {
+            val audio = app?.getSystemService(AudioManager::class.java) ?: return null
+            return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            }
+        }
+
+        @Synchronized fun stop() {
+            player?.interrupt()
+            player = null
+            track?.let { runCatching { it.pause(); it.flush(); it.release() } }
+            track = null
+            queue.clear()
+            queued.set(0)
+            format = 0 to 0
+        }
+    }
+
+    /** One picture's decoder: the Mac's screen (window 0), or one of its windows. */
+    private class Decoder(private val window: Int = 0) {
         private val thread = HandlerThread("mac-decoder").also { it.start() }
         private val handler = Handler(thread.looper)
-        private val free = LinkedBlockingQueue<Int>()
+        /** Input buffers the codec has handed over, each with the codec's generation: a buffer from
+         *  a codec since released must never reach the next one. */
+        private val free = LinkedBlockingQueue<Long>()
+        @Volatile private var generation = 0
         @Volatile private var codec: MediaCodec? = null
         @Volatile private var surface: Surface? = null
         private var size = 0 to 0
@@ -305,6 +608,12 @@ object MacScreen {
             surface = null
         }
 
+        /** Done with for good: its window's panel was closed. */
+        fun dispose() {
+            detach()
+            thread.quitSafely()
+        }
+
         /** One 'V' frame: flags, width, height, presentation time, then Annex B. */
         fun frame(frame: ByteArray) {
             if (frame.size < 14) return
@@ -325,7 +634,11 @@ object MacScreen {
                 } else if (waitingForKey || codec == null) return
             }
             val c = codec ?: return
-            val index = free.poll(200, TimeUnit.MILLISECONDS) ?: run { askForKey(); return }
+            var index = -1
+            while (index < 0) {
+                val tagged = free.poll(200, TimeUnit.MILLISECONDS) ?: run { askForKey(); return }
+                if ((tagged ushr 32).toInt() == generation && codec === c) index = tagged.toInt()
+            }
             runCatching {
                 val buffer = c.getInputBuffer(index) ?: return
                 buffer.clear()
@@ -346,13 +659,16 @@ object MacScreen {
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             }
+            val mine = ++generation
             return runCatching {
                 val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 c.setCallback(object : MediaCodec.Callback() {
-                    override fun onInputBufferAvailable(codec: MediaCodec, index: Int) { free.offer(index) }
+                    override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
+                        if (mine == generation) free.offer((mine.toLong() shl 32) or index.toLong())
+                    }
                     override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
                         runCatching { codec.releaseOutputBuffer(index, true) }
-                        if (waiting) main.post { waiting = false }
+                        if (window == 0 && waiting) main.post { waiting = false }
                     }
                     override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
                         Log.w(TAG, "decoder error", e)
@@ -376,12 +692,13 @@ object MacScreen {
             codec = null
             sps = null
             waitingForKey = true
+            generation++
             free.clear()
             runCatching { c.stop() }
             runCatching { c.release() }
         }
 
-        private fun askForKey() = send(JSONObject().put("t", "keyframe"))
+        private fun askForKey() = send(JSONObject().put("t", "keyframe").apply { if (window != 0) put("win", window) })
 
         companion object {
             val START = byteArrayOf(0, 0, 0, 1)

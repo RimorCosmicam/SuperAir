@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.Window
 import dev.superair.mac.MacScreen
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SortByAlpha
@@ -107,11 +108,13 @@ fun LauncherSheet() {
             }
         }
         Home.openFolder?.let { id -> Home.folder(id)?.let { FolderCard(it) } }
+        if (MacScreen.picking) MacWindowsCard()
     }
 }
 
 private fun close() {
     Air.launcherOpen = false
+    MacScreen.picking = false
     Home.openFolder = null
     Home.endSearch()
     Home.settingsOpen = false
@@ -167,6 +170,11 @@ private fun ToolRow() {
             MacScreen.peer != null -> "Show the Mac"
             else -> "No Mac connected"
         }, lit = MacScreen.shown, enabled = MacScreen.shown || MacScreen.peer != null) { MacScreen.toggle() }
+        // One of the Mac's windows on the desk, as an app of its own.
+        Tool("tool:macwindows", Icons.Rounded.Window, if (MacScreen.peer != null) "Mac windows" else "No Mac connected",
+            lit = MacScreen.picking, enabled = MacScreen.peer != null) {
+            if (MacScreen.picking) MacScreen.picking = false else MacScreen.pickWindow()
+        }
         Tool("tool:search", Icons.Rounded.Search, "Search", lit = Home.searching) {
             if (Home.searching) Home.endSearch() else Home.startSearch()
         }
@@ -317,6 +325,65 @@ private fun FolderCard(folder: Home.Item.Folder) {
                     for (key in row) Home.app(key)?.let { AppTile(it, Targets.FOLDER_ITEM) }
                 }
             }
+        }
+    }
+}
+
+/** The Mac's windows, to pick one for the desk: its app's icon, its title. Anywhere else closes it. */
+@Composable
+private fun MacWindowsCard() {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
+            .cursorTarget("macwindows-backdrop", Targets.FOLDER) { MacScreen.picking = false },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.clip(RoundedCornerShape(36.dp)).background(Color(0xFF1C1C1C)).padding(horizontal = 30.dp, vertical = 26.dp)
+                .cursorTarget("macwindows-card", Targets.FOLDER) { },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("On the Mac", color = Color.White, fontFamily = Mont, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
+            Spacer(Modifier.height(18.dp))
+            val windows = MacScreen.windows
+            if (windows.isEmpty()) {
+                Text(if (MacScreen.listing) "Asking the Mac…" else "No windows open on the Mac",
+                    color = Color.White.copy(alpha = 0.6f), fontFamily = Mont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp,
+                    modifier = Modifier.padding(horizontal = 60.dp, vertical = 40.dp))
+            }
+            for (row in windows.take(Home.COLUMNS * 3).chunked(Home.COLUMNS)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (window in row) WindowTile(window)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WindowTile(window: MacScreen.Window) {
+    val key = "macwindow:${window.id}"
+    val over = hovered(key)
+    val open = Air.panels.any { it.app.pkg == MacScreen.WINDOW_PKG && it.app.activity == window.id.toString() }
+    val grow by animateFloatAsState(if (over) 1.1f else 1f, label = "window")
+    Column(
+        Modifier.width(168.dp).height(196.dp).cursorTarget(key, Targets.FOLDER_ITEM) { MacScreen.openWindow(window) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.padding(top = 10.dp).size(100.dp).scale(grow), contentAlignment = Alignment.Center) {
+            val icon = MacScreen.icons[window.bundle]
+            if (icon != null) Image(icon, window.app, Modifier.size(100.dp))
+            else Box(Modifier.size(100.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
+            if (over || open) Box(Modifier.size(108.dp).border(3.dp,
+                if (open) Color(0xFFD8A628) else Color.White.copy(alpha = 0.7f), CircleShape))
+        }
+        // The window's title, and its app under it when the title is not the app's name.
+        Text(window.title.ifEmpty { window.app }, color = Color.White.copy(alpha = if (over) 1f else 0.86f), fontFamily = Mont,
+            fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp, start = 6.dp, end = 6.dp))
+        if (window.title.isNotEmpty() && window.title != window.app) {
+            Text(window.app.uppercase(), color = Color.White.copy(alpha = 0.5f), fontFamily = Mont, fontWeight = FontWeight.Black,
+                fontSize = 11.sp, letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp, start = 6.dp, end = 6.dp))
         }
     }
 }

@@ -11,6 +11,8 @@ final class Injector {
     var displayID: CGDirectDisplayID?
     /// Where the display's picture sits in the panel, 0..1.
     var content = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// While set, input is for one window: where it is on the Mac, and where it sits in its frames.
+    var window: (frame: CGRect, content: CGRect)?
 
     private var down = false
     private var clicks = 1
@@ -25,6 +27,11 @@ final class Injector {
     }
 
     private func point(_ x: Double, _ y: Double) -> CGPoint? {
+        if let window {
+            let u = min(max((x - window.content.minX) / window.content.width, 0), 0.9999)
+            let v = min(max((y - window.content.minY) / window.content.height, 0), 0.9999)
+            return CGPoint(x: window.frame.minX + u * window.frame.width, y: window.frame.minY + v * window.frame.height)
+        }
         guard let displayID else { return nil }
         let bounds = CGDisplayBounds(displayID)
         let u = min(max((x - content.minX) / content.width, 0), 0.9999)
