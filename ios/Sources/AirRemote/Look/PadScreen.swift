@@ -373,6 +373,9 @@ public struct Miniature: View {
                         .allowsHitTesting(false)
                 }
             }
+            // The whole grid, not only as far as its largest chip reaches from the corner: offsets
+            // move what is drawn, not the stack's size, and touches outside its size never came.
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { changed($0, size: geo.size, cell: CGSize(width: cw + Self.gap, height: ch + Self.gap)) }

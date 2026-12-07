@@ -121,6 +121,13 @@ MainActor.assumeIsolated {
     touchpad.railActive = true
     shoot("pad-touchpad", PadScreen(model: touchpad, still: still, send: { _ in }) { Color.clear })
 
+    // Two of the Mac's windows, as the cover shows them, to hold the two side by side.
+    var macs = touchpad
+    macs.state.apps = [RemoteState.App(id: 7, label: "(25) Marques Brownlee vs Nathie review on VR glasses", pkg: "mac:com.apple.Safari",
+                                       focused: true, x: 0, y: 0, w: 4, h: 3),
+                       RemoteState.App(id: 8, label: "Claude", pkg: "mac:com.anthropic.claudefordesktop", x: 4, y: 0, w: 2, h: 3)]
+    shoot("pad-mac-windows", PadScreen(model: macs, still: still, send: { _ in }) { Color.clear })
+
     let remote = PadModel(link: .connected("SM-F766B"), state: desk, mode: .remote)
     shoot("pad-remote", PadScreen(model: remote, still: still, send: { _ in }) { Color.clear })
 
