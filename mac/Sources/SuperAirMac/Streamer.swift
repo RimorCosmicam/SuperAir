@@ -62,8 +62,9 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         await stop()
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let w = width & ~1, h = height & ~1
+        // With the Mac's own cursor, as the Mac's screen has it: its shape says what a click there
+        // would do (text, a link, a window's edge), which the glasses' arrow cannot.
         let config = configuration(w, h)
-        config.showsCursor = false
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         queue.sync {
@@ -89,9 +90,7 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         guard let stream else { return }
         let w = width & ~1, h = height & ~1
         if windowID != nil {
-            let config = configuration(w, h)
-            config.showsCursor = false
-            try? await stream.updateConfiguration(config)
+            try? await stream.updateConfiguration(configuration(w, h))
             queue.sync { self.makeEncoder(w, h) }
             return
         }
