@@ -380,7 +380,8 @@ private fun Desk(modifier: Modifier, openApps: () -> Unit) {
                         hint = "${panel.place.spanX} × ${panel.place.spanY}"
                     } else {
                         val within = at.y >= -outside && at.y <= size.height + outside
-                        val off = !within || at.x < -(arrow + outside) || at.x > size.width + arrow + outside
+                        // Past an arrow is off the side: the cover's edge is only a little beyond it.
+                        val off = !within || at.x < -arrow || at.x > size.width + arrow
                         val over = when {
                             off || panel.full -> 0
                             at.x < 0 -> -1

@@ -456,6 +456,10 @@ public struct Miniature: View {
     }
 
     private func changed(_ value: DragGesture.Value, size: CGSize, cell step: CGSize) {
+        // A touch that began somewhere else is a new one: the last ended without iOS saying so (a
+        // gesture it cancelled, a finger run off the screen's edge), and is let go of, or this one
+        // would carry it on and never start its own hold.
+        if let p = press, p.at != value.startLocation { abandon(p) }
         guard var p = press else {
             let (c, r) = cell(value.startLocation, step)
             let under = app(at: c, r)
@@ -501,7 +505,8 @@ public struct Miniature: View {
             let outside: CGFloat = 22
             let at = value.location
             let within = at.y >= -outside && at.y <= size.height + outside
-            let off = !within || at.x < -(Self.arrowWidth + outside) || at.x > size.width + Self.arrowWidth + outside
+            // Past an arrow is off the side: the phone's edge is only a little beyond it.
+            let off = !within || at.x < -Self.arrowWidth || at.x > size.width + Self.arrowWidth
             var over = off || app.full ? 0 : at.x < 0 ? -1 : at.x > size.width ? 1 : 0
             if page >= Self.gridPages.count || !Self.gridPages.indices.contains(page + over) { over = 0 }
             if over != p.side {
@@ -541,6 +546,14 @@ public struct Miniature: View {
                 hint = Self.gridPages.indices.contains(at + side) ? "To \(Self.gridPages[at + side])" : nil
             }
         }
+    }
+
+    /// A press that ended without an end: nothing it was doing is done.
+    private func abandon(_ p: Press) {
+        arrowHold?.cancel()
+        press = nil
+        hint = nil
+        if let id = p.app?.id { settle(id) }
     }
 
     private func ended() {
