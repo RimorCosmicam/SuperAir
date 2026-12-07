@@ -26,12 +26,24 @@ import dev.superair.head.HeadTracker
  * applies at its next composite: no buffer, no queue. The panels are child surfaces of the scene,
  * so they move with it, and the scene's own coordinates, the cursor's, never change.
  */
+/** The density the glasses' scene is drawn at: one pixel a dp, as it was designed. */
+internal const val GLASSES_DPI = 160
+
 internal class SceneHost(context: Context, display: Display) {
     private val owner = AlwaysOn()
     private fun compose(context: Context, content: @androidx.compose.runtime.Composable () -> Unit) = ComposeView(context).apply {
         setViewTreeLifecycleOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
-        setContent(content)
+        setContent {
+            // The glasses at the scale the scene was made for, whatever Android reports for them:
+            // it has told them apart as 100 and as 160 dpi from one day to the next, and at 100
+            // everything on them is drawn at under two thirds of its size.
+            val system = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(GLASSES_DPI / 160f, system.fontScale),
+                content = content,
+            )
+        }
     }
     // The desk, which the head moves, and above it the view, which it does not: Home lives there.
     private val host = SurfaceControlViewHost(context, display, null as IBinder?)

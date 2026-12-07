@@ -23,6 +23,8 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     private var wantKey = true
     private var last: CVPixelBuffer?
     private(set) var displayID: CGDirectDisplayID?
+    /// The size the frames were last asked to be.
+    private var target = (0, 0)
     /// The window captured, for a stream of one window rather than a display.
     private(set) var windowID: CGWindowID?
     /// Where the display's picture sits in the frame, 0..1: all of it, unless the Mac's own screen
@@ -94,13 +96,8 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
             return
         }
         guard let id = displayID else { return }
-        var display: SCDisplay?
-        for _ in 0..<20 {
-            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            display = content?.displays.first { $0.displayID == id }
-            if let display, display.width == w, display.height == h { break }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
+        target = (w, h)
+        let display = await Self.display(id, width: w, height: h, tries: 20)
         guard self.stream === stream else { return }
         if let display {
             try? await stream.updateContentFilter(SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []))
@@ -110,6 +107,31 @@ final class Streamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
             self.content = fit(display: CGDisplayBounds(id).size, into: CGSize(width: w, height: h))
             self.makeEncoder(w, h)
         }
+        guard display.map({ $0.width != w || $0.height != h }) ?? true else { return }
+        // macOS is slow to give the display a size it has not had before (a resolution new to
+        // it): until it does, the capture would stretch the old size into the new frames. Point
+        // the capture at the display again once it has the size, if the size is still wanted.
+        Task { [weak self] in
+            guard let late = await Self.display(id, width: w, height: h, tries: 100),
+                  late.width == w, late.height == h, let self, self.stream === stream, self.target == (w, h) else { return }
+            try? await stream.updateContentFilter(SCContentFilter(display: late, excludingApplications: [], exceptingWindows: []))
+            self.queue.sync {
+                self.content = self.fit(display: CGDisplayBounds(id).size, into: CGSize(width: w, height: h))
+                self.wantKey = true
+            }
+        }
+    }
+
+    /// The display as ScreenCaptureKit offers it, once it has this size, or as it is after the tries.
+    private static func display(_ id: CGDirectDisplayID, width: Int, height: Int, tries: Int) async -> SCDisplay? {
+        var display: SCDisplay?
+        for _ in 0..<tries {
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            display = content?.displays.first { $0.displayID == id }
+            if let display, display.width == width, display.height == height { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return display
     }
 
     func stop() async {

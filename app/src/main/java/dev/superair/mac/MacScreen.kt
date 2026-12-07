@@ -367,6 +367,8 @@ object MacScreen {
             val r = Air.grid.bounds(Place(0, 0, x, y))
             sizes.put(org.json.JSONArray().put(r.width).put(r.height))
         }
+        // And fullscreen: the whole canvas.
+        sizes.put(org.json.JSONArray().put(Air.canvas.first).put(Air.canvas.second))
         return JSONObject().put("t", "want").put("w", width).put("h", height).put("sizes", sizes)
     }
 
