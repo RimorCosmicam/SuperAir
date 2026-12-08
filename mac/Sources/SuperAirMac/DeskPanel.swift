@@ -13,6 +13,19 @@ final class DeskModel: ObservableObject {
     @Published var macShown = false
     /// The ids of the Mac's windows on the glasses, on any page.
     @Published var macWindows: Set<Int> = []
+    /// How many apps are on the desk, on every page.
+    @Published var panels = 0
+    /// Home as the cover shows it, while it is up on the glasses, and its round icons.
+    @Published var home = HomeState()
+    @Published var rounds: [String: CGImage] = [:]
+    /// The weather's code (WMO, as the Flip has it) and whether it is day; -1 for none.
+    @Published var weatherCode = -1
+    @Published var day = true
+    /// Round icons asked for and not come yet.
+    var askedRounds = Set<String>()
+    /// Asks the Flip for round icons Home draws and this Mac has not got.
+    var askRounds: ([String]) -> Void = { _ in }
+
     /// The Mac's windows, front to back, while the Mac App list is open.
     @Published var windows: [MacWindow] = []
     @Published var listing = false
@@ -33,15 +46,25 @@ final class DeskModel: ObservableObject {
             state = RemoteState(o)
             macShown = o["macShown"] as? Bool ?? false
             macWindows = Set(o["macWindows"] as? [Int] ?? [])
+            panels = o["panels"] as? Int ?? state.apps.count
             // The Mac's windows carry the Mac app's own icon, drawn here.
             for app in state.apps where app.pkg.hasPrefix("mac:") && icons[app.pkg] == nil {
                 if let image = Self.appIcon(bundle: String(app.pkg.dropFirst(4))) { icons[app.pkg] = image }
             }
-        case "icon":
+        case "home":
+            home = HomeState(o)
+            weatherCode = o["weatherCode"] as? Int ?? -1
+            day = o["day"] as? Bool ?? true
+            let missing = home.packages.subtracting(rounds.keys).subtracting(askedRounds).filter { !$0.isEmpty }
+            if !missing.isEmpty {
+                askedRounds.formUnion(missing)
+                askRounds(missing.sorted())
+            }
+        case "icon", "round":
             guard let pkg = o["pkg"] as? String, let png = (o["png"] as? String).flatMap({ Data(base64Encoded: $0) }),
                   let source = CGImageSourceCreateWithData(png as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
-            icons[pkg] = image
+            if o["t"] as? String == "round" { rounds[pkg] = image } else { icons[pkg] = image }
         default:
             break
         }
@@ -75,6 +98,12 @@ final class DeskModel: ObservableObject {
 enum DeskEvent {
     case desk(PadEvent)
     case macScreen, macApp, home, menu
+    /// Home's taps, each the cover's own call on the Flip.
+    case launcher(HomeAction)
+    /// Home's Desk, Mac and Mac windows tools.
+    case tool(GlassesHome.Tool)
+    /// Typing into Home's search.
+    case key(GlassesHome.Key)
     /// A window picked in the Mac App list: onto the glasses, or off them.
     case window(DeskModel.MacWindow)
     /// The mouse onto a window's row, or off it: the window shown where it is on the Mac.
@@ -93,15 +122,25 @@ struct DeskPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            HStack(spacing: 0) {
-                pageArrow(-1)
-                Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable, page: model.state.page) {
-                    send(.desk($0))
+            if model.usable && model.state.home {
+                // Home up on the glasses: Home here, as the iPhone's APPS tab has it, to open things from.
+                GlassesHome(home: model.home, rounds: model.rounds, weatherCode: model.weatherCode, day: model.day,
+                            macShown: model.macShown,
+                            deskEmpty: model.panels == 0, listing: model.listing,
+                            send: { send(.launcher($0)) }, tool: { send(.tool($0)) }, key: { send(.key($0)) })
+                    .frame(height: 380)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                HStack(spacing: 0) {
+                    pageArrow(-1)
+                    Miniature(apps: model.state.apps, icons: model.icons, enabled: model.usable, page: model.state.page) {
+                        send(.desk($0))
+                    }
+                    pageArrow(1)
                 }
-                pageArrow(1)
+                .frame(height: 110)
+                .overlay { if !model.usable { note } }
             }
-            .frame(height: 110)
-            .overlay { if !model.usable { note } }
             circles.padding(.top, 14)
             if model.listing { windowList.padding(.top, 12) }
         }
@@ -245,7 +284,7 @@ extension DeskPanel {
     }
 
     /// A picture of the desk, for checking it without a Flip: two Flip apps and a Mac window.
-    @MainActor static func shot(to url: URL) -> Bool {
+    @MainActor static func shot(to url: URL, home: Bool = false) -> Bool {
         let model = DeskModel()
         model.connected = true
         var o: [String: Any] = ["t": "state", "glasses": true, "home": false, "page": 1, "pages": 4, "pageName": "Home",
@@ -255,8 +294,26 @@ extension DeskPanel {
             ["id": 2, "label": "Safari", "pkg": "mac:com.apple.Safari", "x": 5, "y": 0, "w": 1, "h": 2],
             ["id": 3, "label": "Spotify", "pkg": "com.spotify.music", "x": 0, "y": 1, "w": 1, "h": 1],
         ]
+        o["home"] = home
         model.received(o)
-        model.listing = true
+        if home {
+            var h = HomeState()
+            for (pkg, label) in [("chrome", "Chrome"), ("maps", "Maps"), ("music", "Music"), ("camera", "Camera"),
+                                 ("settings", "Settings"), ("youtube", "YouTube"), ("whatsapp", "WhatsApp")] {
+                h.apps["\(pkg)/.Main"] = HomeState.App(label: label, pkg: pkg)
+            }
+            let some = ["chrome/.Main", "maps/.Main", "music/.Main", "camera/.Main"]
+            h.pages = [["Google", "Samsung", "My apps", "Tools", "Social", "Games", "Media"].enumerated().map {
+                HomeState.Item.folder(id: Int64($0.offset), name: $0.element, apps: some)
+            } + [nil, nil, nil], Array(repeating: nil, count: 10)]
+            h.notes = [HomeState.Note(key: "a", pkg: "whatsapp", app: "WhatsApp", title: "Hi", text: "", time: 0)]
+            h.battery = 53
+            h.weather = "21°  Mostly clear"
+            model.weatherCode = 1
+            model.day = false
+            model.home = h
+        }
+        model.listing = !home
         model.windows = [
             .init(id: 7, pid: 0, app: "Safari", title: "SuperAir — GitHub", bundle: "com.apple.Safari"),
             .init(id: 8, pid: 0, app: "Finder", title: "Downloads", bundle: "com.apple.finder"),

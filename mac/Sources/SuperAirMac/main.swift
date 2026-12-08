@@ -15,7 +15,8 @@ if CommandLine.arguments.contains("--pair") {
 
 // `SuperAir --desk-shot out.png` draws the desk under the menu-bar icon, with a made-up desk, and exits.
 if let i = CommandLine.arguments.firstIndex(of: "--desk-shot"), i + 1 < CommandLine.arguments.count {
-    let ok = MainActor.assumeIsolated { DeskPanel.shot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])) }
+    let ok = MainActor.assumeIsolated { DeskPanel.shot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]),
+                                                      home: CommandLine.arguments.contains("--home")) }
     exit(ok ? 0 : 1)
 }
 

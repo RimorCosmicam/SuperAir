@@ -69,6 +69,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         refresh()
         link.onState = { [weak self] state in self?.linkChanged(state) }
         link.onMessage = { [weak self] message in self?.received(message) }
+        desk.askRounds = { [link] pkgs in link.send(RemoteWire.icons(pkgs)) }
         streamer.output = { [link] body, key, done in link.sendVideo(body, key: key, done: done) }
         defaults.register(defaults: ["sound": true])
         windows.gone = { [link] id in link.send(["t": "gone", "id": Int(id)]) }
@@ -171,7 +172,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         case "unwindow":
             if let id = message["id"] as? Int { windows.close(CGWindowID(id)) }
             if !windows.running && !streamer.running { holdAwake(false) }
-        case "state", "icon":
+        case "state", "icon", "home", "round":
             desk.received(message)
         case "battery":
             guard let level = message["level"] as? Int else { return }
@@ -368,6 +369,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             link.send(message)
         case .home:
             link.send(RemoteWire.action("home"))
+        case let .launcher(action):
+            link.send(RemoteWire.home(action))
+        case let .tool(tool):
+            switch tool {
+            case .desk: link.send(RemoteWire.action("home"))
+            case .mac: toggleShow()
+            case .macWindows: deskEvent(.macApp)
+            }
+        case let .key(key):
+            switch key {
+            case let .text(text): link.send(RemoteWire.text(text))
+            case .delete: link.send(RemoteWire.key("delete"))
+            case .enter: link.send(RemoteWire.key("enter"))
+            }
         case .menu:
             showMenu()
         }

@@ -148,15 +148,16 @@ object RemoteInput {
     }
 
     /** Home's round icons, for the packages the iPhone has not got yet. Drawn off the main thread. */
-    private fun rounds(pkgs: JSONArray?) {
+    private fun rounds(pkgs: JSONArray?, mac: Boolean = false) {
         val context = RemoteServer.context ?: return
         val wanted = (0 until (pkgs?.length() ?: 0)).map { pkgs!!.optString(it) }.filter { it.isNotEmpty() }
         if (wanted.isEmpty()) return
         Thread {
             for (pkg in wanted) {
                 val png = roundIconPng(context, pkg) ?: continue
-                RemoteServer.send(JSONObject().put("t", "round").put("pkg", pkg)
-                    .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)))
+                val message = JSONObject().put("t", "round").put("pkg", pkg)
+                    .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))
+                if (mac) dev.superair.mac.MacScreen.desk(message) else RemoteServer.send(message)
             }
         }.start()
     }
@@ -187,6 +188,8 @@ object RemoteInput {
             .put("head", dev.superair.head.HeadTracker.enabled)
             .put("battery", Battery.level).put("charging", Battery.charging)
             .put("weather", Weather.now?.let { "${it.temperature}°  ${Weather.label(it.code)}" } ?: "")
+            // The weather's code and whether it is day, for the Mac's Home to draw its icon.
+            .put("weatherCode", Weather.now?.code ?: -1).put("day", Weather.now?.day ?: true)
             .put("apps", catalog).put("notes", notes)
     }
 
@@ -212,12 +215,17 @@ object RemoteInput {
      */
     private var macWatching = false
     private var lastMac: String? = null
+    private var lastMacHome: String? = null
+
+    /** Home's round icons, for the Mac's menu-bar desk. */
+    fun macRounds(pkgs: JSONArray?) = rounds(pkgs, mac = true)
     private val macIconsSent = HashSet<String>()
 
     fun macDesk(on: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { macDesk(on) }; return }
         macWatching = on
         lastMac = null
+        lastMacHome = null
         if (on) { main.removeCallbacks(watcher); main.post(watcher) }
         else if (RemoteServer.peer == null) main.removeCallbacks(watcher)
     }
@@ -279,12 +287,17 @@ object RemoteInput {
             // And, for the Mac's own circles: its screen and which of its windows are on the glasses.
             val macState = JSONObject(state.toString()).put("macShown", dev.superair.mac.MacScreen.shown)
                 .put("macWindows", JSONArray(dev.superair.mac.MacScreen.openWindows()))
+                .put("panels", Air.panels.size)
             val macText = macState.toString()
             if (macText != lastMac) { lastMac = macText; dev.superair.mac.MacScreen.desk(macState) }
         }
-        if (!phone) return
+        // Home as the cover shows it, for the iPhone's APPS tab and for the Mac's desk while Home is up.
+        val macHome = macWatching && Air.launcherOpen
+        if (!phone && !macHome) return
         val home = homeState()
         val homeText = home.toString()
+        if (macHome && homeText != lastMacHome) { lastMacHome = homeText; dev.superair.mac.MacScreen.desk(home) }
+        if (!phone) return
         if (homeText != lastHome) { lastHome = homeText; RemoteServer.send(home) }
         val text = state.toString()
         if (text == last) return

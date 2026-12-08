@@ -328,7 +328,10 @@ object MacScreen {
             "mic" -> if (message.optBoolean("on")) micOn() else micOff()
             // The menu-bar desk: open or shut, and what is done on it, as the iPhone's miniature.
             "desk" -> RemoteInput.macDesk(message.optBoolean("on"))
-            "action", "panel" -> RemoteInput.handle(message)
+            "action", "panel", "home" -> RemoteInput.handle(message)
+            // Typing into Home's search, only while it is open: anything else would go to a panel.
+            "text", "key" -> if (dev.superair.glasses.Home.searching) RemoteInput.handle(message)
+            "icons" -> RemoteInput.macRounds(message.optJSONArray("pkgs"))
             // Its Mac App circle: the window in front on the Mac onto the glasses, or off them.
             "toggleWindow" -> {
                 val id = message.optInt("id")
