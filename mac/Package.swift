@@ -10,6 +10,8 @@ import PackageDescription
 let package = Package(
     name: "SuperAirMac",
     platforms: [.macOS(.v14)],
+    // The iPhone remote's look and its miniature of the desk, which the menu-bar icon opens too.
+    dependencies: [.package(path: "../ios")],
     targets: [
         // CoreGraphics' virtual displays: private API, declared here, as DeskPad and BetterDisplay do.
         .target(name: "CGVirtualDisplay"),
@@ -18,7 +20,8 @@ let package = Package(
         .target(name: "MacLink"),
 
         // The menu-bar app.
-        .executableTarget(name: "SuperAirMac", dependencies: ["CGVirtualDisplay", "MacLink"]),
+        .executableTarget(name: "SuperAirMac", dependencies: ["CGVirtualDisplay", "MacLink",
+                                                            .product(name: "AirRemote", package: "ios")]),
 
         // A stand-in for the Flip on this Mac: takes the connection, asks for the screen, decodes
         // what arrives and writes it to a PNG, so the whole Mac side is tested without the phone.

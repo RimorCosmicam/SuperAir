@@ -62,7 +62,7 @@ final class MacWindows {
     }
 
     /// The app's icon, 128 pixels square, as PNG.
-    private static func icon(_ app: NSRunningApplication) -> Data? {
+    static func icon(_ app: NSRunningApplication) -> Data? {
         guard let image = app.icon else { return nil }
         let size = NSSize(width: 128, height: 128)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8,

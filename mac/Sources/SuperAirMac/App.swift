@@ -1,4 +1,6 @@
 import AppKit
+import SwiftUI
+import AirRemote
 import IOKit.pwr_mgt
 import ServiceManagement
 import MacLink
@@ -13,8 +15,23 @@ import MacLink
 /// where they are, at its last size. Anything in the way, a permission macOS wants given, is said
 /// on the panel on the glasses, since that is where you are looking.
 @MainActor
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDelegate {
     private var item: NSStatusItem!
+    private var menu: NSMenu!
+    /// The desk in miniature, under the icon: a click opens it; a right click, the menu.
+    private let desk = DeskModel()
+    private let peek = WindowPeek()
+    private lazy var popover: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.delegate = self
+        let host = NSHostingController(rootView: DeskPanel(model: desk) { [weak self] in self?.deskEvent($0) })
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
+        return popover
+    }()
     private var linkState: FlipConnection.State = .unpaired
     private let link = FlipConnection()
     private let screen = VirtualScreen()
@@ -43,10 +60,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let menu = NSMenu()
+        menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(iconClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         refresh()
         link.onState = { [weak self] state in self?.linkChanged(state) }
         link.onMessage = { [weak self] message in self?.received(message) }
@@ -106,6 +125,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func linkChanged(_ state: FlipConnection.State) {
         linkState = state
+        desk.connected = connected
+        if connected, popover.isShown { link.send(["t": "desk", "on": true]) }
         refresh()
         updateSound()
         windows.reset()
@@ -150,6 +171,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "unwindow":
             if let id = message["id"] as? Int { windows.close(CGWindowID(id)) }
             if !windows.running && !streamer.running { holdAwake(false) }
+        case "state", "icon":
+            desk.received(message)
         case "battery":
             guard let level = message["level"] as? Int else { return }
             battery = (level, message["charging"] as? Bool ?? false)
@@ -280,6 +303,74 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit SuperAir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    // ------------------------------------------------------------------ the desk under the icon
+
+    @objc private func iconClicked() {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            showMenu()
+            return
+        }
+        if popover.isShown { popover.performClose(nil); return }
+        desk.listing = false
+        guard let button = item.button else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        link.send(["t": "desk", "on": true])
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        peek.reset()
+        link.send(["t": "desk", "on": false])
+    }
+
+    private func showMenu() {
+        if popover.isShown { popover.performClose(nil) }
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    private func deskEvent(_ event: DeskEvent) {
+        switch event {
+        case let .desk(pad):
+            switch pad {
+            case let .panel(id, action): link.send(RemoteWire.panel(id, action))
+            case let .page(by): link.send(RemoteWire.action(by < 0 ? "prev" : "next"))
+            case .apps: link.send(RemoteWire.action("apps"))
+            default: break
+            }
+        case .macScreen:
+            toggleShow()
+        case .macApp:
+            // The Mac's windows, fresh each time the list opens.
+            peek.reset()
+            if !desk.listing {
+                desk.windows = DeskModel.windowList()
+                for w in desk.windows where desk.icons["mac:\(w.bundle)"] == nil {
+                    desk.icons["mac:\(w.bundle)"] = DeskModel.appIcon(bundle: w.bundle)
+                }
+            }
+            desk.listing.toggle()
+        case let .hover(window, inside):
+            if inside { peek.show(window.id, near: popover.contentViewController?.view.window?.screen) }
+            else { peek.hide(window.id) }
+        case let .window(window):
+            peek.hide()
+            var message: [String: Any] = ["t": "toggleWindow", "id": window.id, "app": window.app,
+                                          "title": window.title, "bundle": window.bundle]
+            // Its icon, for the cover and the glasses, which may not have it yet.
+            if let running = NSRunningApplication(processIdentifier: window.pid), let png = MacWindows.icon(running) {
+                message["icon"] = png.base64EncodedString()
+            }
+            link.send(message)
+        case .home:
+            link.send(RemoteWire.action("home"))
+        case .menu:
+            showMenu()
+        }
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

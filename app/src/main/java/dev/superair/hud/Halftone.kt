@@ -73,12 +73,15 @@ private const val INK = 0xFF3A2E0E
 @Composable
 fun HalftoneBackground(modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
+    // Twenty times a second, not every frame: the wave moves at half a radian a second, too slow
+    // for the steps to show, and the cover is lit for as long as the glasses are on.
     LaunchedEffect(Unit) {
         val start = System.nanoTime()
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 time = (now - start) / 1_000_000_000f
             }
+            kotlinx.coroutines.delay(50)
         }
     }
 

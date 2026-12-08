@@ -200,8 +200,33 @@ object RemoteInput {
         momentum.stop()
         // A button the iPhone held when it went away must not stay down.
         if (held) { held = false; Pointer.up() }
-        main.removeCallbacks(watcher)
+        if (!macWatching) main.removeCallbacks(watcher)
         last = null
+    }
+
+    // ------------------------------------------------------------------ the Mac's menu-bar desk
+
+    /**
+     * The Mac's menu-bar icon opens the desk in miniature, as the iPhone draws it. It is sent the
+     * same state, only while that is open: nothing is built or sent for it otherwise.
+     */
+    private var macWatching = false
+    private var lastMac: String? = null
+    private val macIconsSent = HashSet<String>()
+
+    fun macDesk(on: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { macDesk(on) }; return }
+        macWatching = on
+        lastMac = null
+        if (on) { main.removeCallbacks(watcher); main.post(watcher) }
+        else if (RemoteServer.peer == null) main.removeCallbacks(watcher)
+    }
+
+    /** The Mac went away: its icons go again next time. */
+    fun macGone() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { macGone() }; return }
+        macDesk(false)
+        macIconsSent.clear()
     }
 
     // ------------------------------------------------------------------ state for the iPhone
@@ -225,14 +250,17 @@ object RemoteInput {
      */
     fun stateChanged() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { stateChanged() }; return }
-        if (RemoteServer.peer == null) return
+        val phone = RemoteServer.peer != null
+        if (!phone && !macWatching) return
         val apps = JSONArray()
         // The page in view: a fullscreen app fills the miniature.
         for (p in Air.onPage()) {
             // A Mac window's icon is its Mac app's, named by that app.
             val mac = dev.superair.mac.MacScreen.iconOf(p)
             val pkg = dev.superair.mac.MacScreen.bundleOf(p)?.let { "mac:$it" } ?: p.app.pkg
-            if (mac != null) sendIcon(pkg, mac.asAndroidBitmap()) else sendIcon(pkg)
+            if (phone) { if (mac != null) sendIcon(pkg, mac.asAndroidBitmap()) else sendIcon(pkg) }
+            // The Mac draws its own apps' icons; the Flip's go across once.
+            if (macWatching && mac == null && !pkg.startsWith("mac:")) sendIcon(pkg, mac = true)
             apps.put(JSONObject().put("id", p.key).put("label", p.app.label).put("pkg", pkg)
                 .put("focused", Air.focused == p).put("full", p.full).put("hidden", p.hidden)
                 .apply {
@@ -247,6 +275,14 @@ object RemoteInput {
             .put("typing", Home.searching || Home.renaming != null)
             .put("apps", apps)
             .put("page", Air.page).put("pages", Air.pageCount).put("pageName", Air.pageName())
+        if (macWatching) {
+            // And, for the Mac's own circles: its screen and which of its windows are on the glasses.
+            val macState = JSONObject(state.toString()).put("macShown", dev.superair.mac.MacScreen.shown)
+                .put("macWindows", JSONArray(dev.superair.mac.MacScreen.openWindows()))
+            val macText = macState.toString()
+            if (macText != lastMac) { lastMac = macText; dev.superair.mac.MacScreen.desk(macState) }
+        }
+        if (!phone) return
         val home = homeState()
         val homeText = home.toString()
         if (homeText != lastHome) { lastHome = homeText; RemoteServer.send(home) }
@@ -259,16 +295,17 @@ object RemoteInput {
     private val iconsSent = HashSet<String>()
 
     /** Each app's icon goes across once a connection, before the first state that names it. */
-    private fun sendIcon(pkg: String, given: android.graphics.Bitmap? = null) {
-        if (!iconsSent.add(pkg)) return
+    private fun sendIcon(pkg: String, given: android.graphics.Bitmap? = null, mac: Boolean = false) {
+        if (!(if (mac) macIconsSent else iconsSent).add(pkg)) return
         val context = RemoteServer.context ?: return
         val png = runCatching {
             val bitmap = given ?: context.packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
             java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
                 .toByteArray()
         }.getOrNull() ?: return
-        RemoteServer.send(JSONObject().put("t", "icon").put("pkg", pkg)
-            .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)))
+        val message = JSONObject().put("t", "icon").put("pkg", pkg)
+            .put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))
+        if (mac) dev.superair.mac.MacScreen.desk(message) else RemoteServer.send(message)
     }
 
     /**

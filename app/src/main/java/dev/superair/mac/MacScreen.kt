@@ -27,6 +27,7 @@ import dev.superair.AppEntry
 import dev.superair.PanelState
 import dev.superair.Place
 import dev.superair.glasses.Battery
+import dev.superair.remote.RemoteInput
 import dev.superair.remote.RemoteServer
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -305,6 +306,7 @@ object MacScreen {
             if (client === s) {
                 client = null
                 link = null
+                RemoteInput.macGone()
                 sound.stop()
                 main.post { micOff() }
                 main.post {
@@ -324,8 +326,30 @@ object MacScreen {
             "windows" -> listed(message)
             "gone" -> windowPanel(message.optInt("id"))?.let { closingForMac = true; Air.close(it); closingForMac = false }
             "mic" -> if (message.optBoolean("on")) micOn() else micOff()
+            // The menu-bar desk: open or shut, and what is done on it, as the iPhone's miniature.
+            "desk" -> RemoteInput.macDesk(message.optBoolean("on"))
+            "action", "panel" -> RemoteInput.handle(message)
+            // Its Mac App circle: the window in front on the Mac onto the glasses, or off them.
+            "toggleWindow" -> {
+                val id = message.optInt("id")
+                message.optString("icon").takeIf { it.isNotEmpty() }?.let { icon ->
+                    val bytes = runCatching { Base64.decode(icon, Base64.DEFAULT) }.getOrNull()
+                    bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        ?.let { icons[message.optString("bundle")] = it.asImageBitmap() }
+                }
+                val open = windowPanel(id)
+                if (open != null) Air.close(open)
+                else openWindow(Window(id, message.optString("app"), message.optString("title"), message.optString("bundle")))
+                RemoteInput.stateChanged()
+            }
         }
     }
+
+    /** The menu-bar desk's state, or an icon for it. */
+    fun desk(message: JSONObject) = send(message)
+
+    /** The ids of the Mac's windows on the glasses, every page. */
+    fun openWindows(): List<Int> = Air.panels.mapNotNull(::windowOf)
 
     private fun sendBattery() {
         if (Battery.level >= 0) send(JSONObject().put("t", "battery").put("level", Battery.level).put("charging", Battery.charging))

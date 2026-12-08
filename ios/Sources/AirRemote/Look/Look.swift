@@ -38,9 +38,13 @@ public enum Look {
     }
 
     private static let registered: Void = {
+        // The Mac's menu-bar app carries the fonts in its Resources, where SwiftPM's own lookup
+        // does not go (it wants them beside Contents, which would break the app's signature).
+        let bundle = Bundle.main.url(forResource: "SuperAirRemote_AirRemote", withExtension: "bundle")
+            .flatMap(Bundle.init(url:)) ?? Bundle.module
         for weight in Weight.allCases {
-            guard let url = Bundle.module.url(forResource: weight.file, withExtension: "ttf", subdirectory: "Fonts")
-                ?? Bundle.module.url(forResource: weight.file, withExtension: "ttf") else { continue }
+            guard let url = bundle.url(forResource: weight.file, withExtension: "ttf", subdirectory: "Fonts")
+                ?? bundle.url(forResource: weight.file, withExtension: "ttf") else { continue }
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
     }()

@@ -13,6 +13,12 @@ if CommandLine.arguments.contains("--pair") {
     exit(PairingStore.load() == pairing ? 0 : 1)
 }
 
+// `SuperAir --desk-shot out.png` draws the desk under the menu-bar icon, with a made-up desk, and exits.
+if let i = CommandLine.arguments.firstIndex(of: "--desk-shot"), i + 1 < CommandLine.arguments.count {
+    let ok = MainActor.assumeIsolated { DeskPanel.shot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])) }
+    exit(ok ? 0 : 1)
+}
+
 // A menu-bar app: no Dock icon, no window, one icon by the clock.
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
