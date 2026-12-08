@@ -62,8 +62,10 @@ object Air {
         private set
 
     // Open from the start: an empty desk with nothing to pick is the one state that must never be shown.
-    /** The cover's screen is off while the phone stays awake for the glasses: a touch wakes it. */
+    /** The cover's screen is off while the phone stays awake for the glasses. */
     @Volatile var coverDark = false
+    /** Off for being left alone, not by the power button: a touch on it wakes it. */
+    @Volatile var coverIdle = false
 
     private var launcherShown: Boolean by mutableStateOf(true)
 
@@ -92,7 +94,7 @@ object Air {
 
         override fun panelResized(panelId: Int, width: Int, height: Int) = Unit
 
-        override fun coverDark(dark: Boolean) { coverDark = dark }
+        override fun coverDark(dark: Boolean, idle: Boolean) { coverDark = dark; coverIdle = dark && idle }
     }
 
     fun attach(binder: IBinder, context: android.content.Context) {

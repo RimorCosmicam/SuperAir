@@ -77,8 +77,13 @@ interface IAirHost {
     void rebindAccessibility(String component);
     /** Switches SuperAir's notification listener on, as the shell user may. */
     void allowNotificationListener(String component);
-    /** Turns the cover's screen back on after the power button darkened it. */
+    /** Turns the cover's screen back on after it went dark for being left alone. */
     void wakeCover();
+    /**
+     * Turns the cover's screen off, left alone with the glasses on: nobody is looking at it. The
+     * phone stays awake and unlocked for the glasses, and the next touch on the cover wakes it.
+     */
+    void dimCover();
 
     void shutdown();
 

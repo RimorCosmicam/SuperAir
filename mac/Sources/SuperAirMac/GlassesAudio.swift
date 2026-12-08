@@ -85,12 +85,22 @@ final class GlassesAudio: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 8192)
         var head = Data([UInt8(ascii: "A"), 2])
         withUnsafeBytes(of: UInt32(48_000).bigEndian) { head.append(contentsOf: $0) }
+        // The driver hands over a hundredth of a second at a time; the Flip is sent four at once.
+        // A quarter as many packets over Wi-Fi, each sealed on the phone, lets its radio rest
+        // between them, for 30 ms more delay, which a picture's frame or two already hides.
+        let batch = 48_000 * 4 * 40 / 1000
+        var pending = Data()
         while true {
             let count = recv(fd, &buffer, buffer.count, 0)
             if count <= 0 { continue }
             // Silence is not sent: the device runs whenever it is the Mac's output, playing or not.
-            if buffer[0..<count].allSatisfy({ $0 == 0 }) { continue }
-            sound(head + Data(buffer[0..<count]))
+            // What was gathered before it goes at once, so a sound's end is not held back.
+            if buffer[0..<count].allSatisfy({ $0 == 0 }) {
+                if !pending.isEmpty { sound(head + pending); pending.removeAll(keepingCapacity: true) }
+                continue
+            }
+            pending.append(contentsOf: buffer[0..<count])
+            if pending.count >= batch { sound(head + pending); pending.removeAll(keepingCapacity: true) }
         }
     }
 
@@ -110,7 +120,7 @@ final class GlassesAudio: @unchecked Sendable {
             for v in raw.bindMemory(to: Int16.self) { micPeak = max(micPeak, Int(v.littleEndian).magnitude) }
         }
         micFrames += 1
-        if micFrames % 100 == 0 {
+        if micFrames % 25 == 0 {
             Self.log.info("glasses' mic, loudest this second: \(self.micPeak, privacy: .public)")
             micPeak = 0
         }

@@ -479,7 +479,9 @@ object MacScreen {
         micPipe = read
         thread(name = "mac-mic", isDaemon = true) {
             val head = ByteBuffer.allocate(5).put('M'.code.toByte()).putInt(MIC_RATE).array()
-            val chunk = ByteArray(MIC_RATE / 100 * 2)
+            // Forty milliseconds a frame: a quarter as many packets as a hundredth of a second each,
+            // so the radio rests between them. The Mac's driver plays it out of a 60 ms cushion.
+            val chunk = ByteArray(MIC_RATE / 25 * 2)
             runCatching {
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { input ->
                     while (true) {
@@ -513,7 +515,7 @@ object MacScreen {
      * The Mac's sound, played on the glasses (a USB audio device while they are plugged in): the
      * glasses as the Mac's headphones.
      *
-     * Each 'A' frame is channels, sample rate and 16-bit PCM, about a hundredth of a second. A
+     * Each 'A' frame is channels, sample rate and 16-bit PCM, up to 40 ms of it. A
      * thread writes them to an AudioTrack after a short cushion against Wi-Fi's unevenness; if the
      * sound ever falls further behind than that, the oldest is dropped, so it stays with the picture.
      */
@@ -537,8 +539,8 @@ object MacScreen {
             }
             queue.offer(pcm)
             queued.addAndGet(pcm.size)
-            // More than about 150 ms waiting: drop from the front.
-            val most = rate * channels * 2 * 150 / 1000
+            // More than about 200 ms waiting: drop from the front.
+            val most = rate * channels * 2 * 200 / 1000
             while (queued.get() > most) queue.poll()?.let { queued.addAndGet(-it.size) } ?: break
         }
 
@@ -554,14 +556,17 @@ object MacScreen {
                     .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                     .setBufferSizeInBytes(maxOf(min * 2, rate * channels * 2 / 25))
-                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                    // Not the low-latency path: it keeps the audio hardware at its busiest, and the
+                    // 60 ms cushion is longer than what the ordinary one adds.
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             }.getOrElse { Log.w(TAG, "no audio track", it); return }
             glasses()?.let { t.setPreferredDevice(it) }
             track = t
-            // About 40 ms gathered before it starts: enough for Wi-Fi's unevenness, not enough to hear.
-            val cushion = rate * channels * 2 * 40 / 1000
+            // About 60 ms gathered before it starts, a frame and a half of the Mac's 40 ms ones:
+            // enough for Wi-Fi's unevenness, not enough to hear.
+            val cushion = rate * channels * 2 * 60 / 1000
             player = thread(name = "mac-sound", isDaemon = true) {
                 Thread.currentThread().priority = Thread.MAX_PRIORITY
                 try {

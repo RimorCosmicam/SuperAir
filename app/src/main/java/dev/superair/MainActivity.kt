@@ -41,17 +41,45 @@ import kotlinx.coroutines.delay
  * whole thing rests on. So pairing is the first screen and it says so plainly.
  */
 class MainActivity : ComponentActivity() {
+    /** The first tap of a double tap on the dark cover: when, and where. */
+    private var lastDarkDown = 0L
+    private var lastDarkX = 0f
+    private var lastDarkY = 0f
+
+    private companion object {
+        /** Two taps this close in time, and this close together, wake the dark cover. */
+        const val WAKE_TAPS_MS = 400L
+        const val WAKE_SLOP_PX = 160f
+    }
+
     /**
      * While the power button has the cover dark, every touch is dropped: the phone is in a pocket.
-     * Only the power button brings the cover back, onto the lock screen.
+     * Only the power button brings the cover back, onto the lock screen. Dark for being left
+     * alone, a double tap wakes it, so a pocket's brush does not, and goes no further, so it does
+     * not also click something.
      */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (Air.coverDark) return true
+        if (Air.coverDark) {
+            if (Air.coverIdle && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                val now = ev.eventTime
+                val near = kotlin.math.hypot(ev.x - lastDarkX, ev.y - lastDarkY) < WAKE_SLOP_PX
+                if (now - lastDarkDown < WAKE_TAPS_MS && near) {
+                    lastDarkDown = 0L
+                    runCatching { Air.host?.wakeCover() }
+                    CoverIdle.touched()
+                } else {
+                    lastDarkDown = now; lastDarkX = ev.x; lastDarkY = ev.y
+                }
+            }
+            return true
+        }
+        CoverIdle.touched()
         return super.dispatchTouchEvent(ev)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CoverIdle.start()
         // The pairing code can be shown before the glasses, and with them the server, are here.
         dev.superair.remote.RemoteServer.init(this)
         startService()
@@ -67,7 +95,9 @@ class MainActivity : ComponentActivity() {
                     paired = launcher.paired || Air.host != null
                     granted = PairingService.granted(this@MainActivity)
                     on = launcher.enabled
-                    delay(700)
+                    // Quickly while something is still to be given, so coming back from Settings
+                    // moves straight on; rarely once all is, as it then stays so.
+                    delay(if (paired && granted && on) 5_000 else 700)
                 }
             }
             when {

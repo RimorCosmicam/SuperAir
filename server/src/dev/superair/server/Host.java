@@ -345,23 +345,39 @@ final class Host extends IAirHost.Stub {
         }
     }
 
+    /** A touch on a cover that went dark by itself. One the power button darkened stays dark. */
     @Override public void wakeCover() {
-        if (!coverDark) return;
+        if (!coverDark || !idleDark) return;
         coverDark = false;
+        idleDark = false;
         Sys.setScreenPower(COVER, true);
         Log.d("cover touched: back on");
         tellCover();
     }
 
+    /**
+     * Left alone with the glasses on: the cover's panel off, and nothing else. No lock and no
+     * sleep, so the glasses' apps run on and the first touch brings it straight back.
+     */
+    @Override public void dimCover() {
+        if (coverDark || glassesDisplay() < 0) return;
+        coverDark = true;
+        idleDark = true;
+        Sys.setScreenPower(COVER, false);
+        Log.d("cover left alone: dark until touched");
+        tellCover();
+    }
+
     private void tellCover() {
         IAirClient c = client;
-        if (c != null) try { c.coverDark(coverDark); } catch (Exception ignored) { }
+        if (c != null) try { c.coverDark(coverDark, idleDark); } catch (Exception ignored) { }
     }
 
     /** Never leave the cover dark behind us: a dark screen that still takes touches is a trap. */
     void restoreCover() {
         if (coverDark) Sys.setScreenPower(COVER, true);
         coverDark = false;
+        idleDark = false;
     }
 
     @Override public void shutdown() {
@@ -442,6 +458,8 @@ final class Host extends IAirHost.Stub {
 
     /** The cover's panel is dark while the phone stays awake for the apps on the glasses. */
     private volatile boolean coverDark;
+    /** Dark for being left alone, not by the power button: a touch wakes it. */
+    private volatile boolean idleDark;
     private static final int COVER = 1;
 
     /**
@@ -498,6 +516,12 @@ final class Host extends IAirHost.Stub {
     private void powerPressed() {
         try {
             boolean slept = awaitSleep(1500);
+            // Dark only for being left alone, the screen is on as far as the system knows: this
+            // press is the pocket's, as if the cover had been lit.
+            if (coverDark && idleDark) {
+                coverDark = false;
+                idleDark = false;
+            }
             if (coverDark) {
                 // The system thinks the screen is on, so this press put it to sleep: wake it, onto
                 // the lock screen that went up when the cover went dark.

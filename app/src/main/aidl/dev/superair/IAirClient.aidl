@@ -6,6 +6,9 @@ oneway interface IAirClient {
     void panelGone(int panelId);
     /** A panel's app asked for a size the host could not give it, so the host changed it. */
     void panelResized(int panelId, int width, int height);
-    /** The cover's screen was switched off (or back on) to keep the glasses' apps running. */
-    void coverDark(boolean dark);
+    /**
+     * The cover's screen was switched off (or back on) to keep the glasses' apps running: idle,
+     * left alone and woken by a touch; otherwise by the power button, and woken only by it.
+     */
+    void coverDark(boolean dark, boolean idle);
 }
