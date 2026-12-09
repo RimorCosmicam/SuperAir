@@ -50,6 +50,19 @@ android {
     buildFeatures { compose = true; aidl = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests {
+            // Stills of what the glasses draw, rendered off the phone, as TheHud renders its own.
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty("roborazzi.test.record", "true")
+                // One small test JVM: see gradle.properties on why memory is kept down.
+                it.maxHeapSize = "1g"
+                it.maxParallelForks = 1
+            }
+        }
+    }
     packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**", "META-INF/DEPENDENCIES") } }
 }
 
@@ -70,4 +83,14 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
     // The QR code the iPhone remote scans to pair, as TheHud draws it.
     implementation("com.google.zxing:core:3.5.3")
+    // Astronomy Engine (MIT, Don Cross), as TheHud has it: the sun, the moon and the planets for Sky.
+    implementation("com.github.cosinekitty:astronomy:2.1.19")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.39.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.39.0")
+    testImplementation(platform("androidx.compose:compose-bom:2024.11.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

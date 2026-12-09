@@ -13,16 +13,15 @@ struct GlassesHome: View {
     var rounds: [String: CGImage]
     var weatherCode: Int
     var day: Bool
-    /// The Mac is on the glasses; anything is on the desk; the Mac App list is open here.
+    /// The Mac is on the glasses; anything is on the desk.
     var macShown: Bool
     var deskEmpty: Bool
-    var listing: Bool
     var send: (HomeAction) -> Void
     var tool: (Tool) -> Void
     /// Typing into the glasses' search.
     var key: (Key) -> Void
 
-    enum Tool { case desk, mac, macWindows }
+    enum Tool { case desk, mac, macWindows, widgets }
     enum Key { case text(String), delete, enter }
 
     static let k: CGFloat = 0.43
@@ -112,7 +111,8 @@ struct GlassesHome: View {
         HStack(alignment: .top, spacing: 22 * k) {
             toolButton("tool:home", "house.fill", "Desk", enabled: !deskEmpty) { tool(.desk) }
             toolButton("tool:mac", "laptopcomputer", macShown ? "Hide the Mac" : "Show the Mac", lit: macShown) { tool(.mac) }
-            toolButton("tool:macwindows", "macwindow", "Mac windows", lit: listing) { tool(.macWindows) }
+            toolButton("tool:macwindows", "macwindow", "Mac windows") { tool(.macWindows) }
+            toolButton("tool:widgets", "widget.small.badge.plus", "Add a widget") { tool(.widgets) }
             toolButton("tool:search", "magnifyingglass", "Search", lit: home.searching) { send(.search) }
             toolButton("tool:sort", sortSymbol, home.sort.title) { send(.sort) }
             battery
@@ -312,6 +312,10 @@ struct GlassesHome: View {
         }
         .frame(height: 28 * k)
     }
+
+    /// The glasses' widgets, as the widget+ tool offers them: each onto the desk, in the first free
+    /// cells of its shape.
+    static let widgets = GlassesWidgets.all
 
     /// An open folder: its apps on a card over the page. Anywhere else closes it.
     private func folderCard(_ name: String, _ apps: [String]) -> some View {

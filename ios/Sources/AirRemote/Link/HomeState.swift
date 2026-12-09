@@ -175,10 +175,23 @@ public enum HomeAction: Equatable, Sendable {
     case takeOut(folder: Int64, key: String)
     case addPage
     case openNote(String), dismissNote(String), dismissAll
+    /// A widget onto the desk, in the first free cells of its shape: one of `GlassesWidgets.all`.
+    case widget(String)
+}
+
+/// The glasses' widgets, as widget+ offers them on the cover, the iPhone and the Mac.
+public enum GlassesWidgets {
+    public static let all: [(id: String, title: String, symbol: String)] = [
+        ("clock", "Clock", "clock"), ("weather", "Weather", "cloud.sun.fill"), ("map", "Map", "mappin"),
+        ("calendar", "Calendar", "calendar"), ("music", "Music", "music.note"),
+        ("activity", "Activity", "figure.walk"), ("sky", "Sky", "moon.stars.fill"),
+        ("note", "Note", "note.text"), ("captions", "Captions", "captions.bubble.fill"),
+    ]
 }
 
 extension RemoteWire {
     public static func home(_ action: HomeAction) -> [String: Any] {
+        if case let .widget(kind) = action { return ["t": "widget", "kind": kind] }
         var o: [String: Any] = ["t": "home"]
         switch action {
         case let .launch(key): o["a"] = "launch"; o["key"] = key
@@ -199,6 +212,7 @@ extension RemoteWire {
             o["a"] = "drop"; o["fp"] = fp; o["fs"] = fs; o["tp"] = tp; o["ts"] = ts; o["into"] = into
         case let .takeOut(folder, key): o["a"] = "takeOut"; o["id"] = folder; o["key"] = key
         case .addPage: o["a"] = "addPage"
+        case .widget: break
         case let .openNote(key): o["a"] = "note"; o["key"] = key
         case let .dismissNote(key): o["a"] = "dismiss"; o["key"] = key
         case .dismissAll: o["a"] = "dismissAll"

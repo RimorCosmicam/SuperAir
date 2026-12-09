@@ -26,9 +26,8 @@ final class DeskModel: ObservableObject {
     /// Asks the Flip for round icons Home draws and this Mac has not got.
     var askRounds: ([String]) -> Void = { _ in }
 
-    /// The Mac's windows, front to back, while the Mac App list is open.
+    /// The Mac's windows, front to back, as the Mac Apps dropdown last listed them.
     @Published var windows: [MacWindow] = []
-    @Published var listing = false
 
     struct MacWindow: Equatable, Identifiable {
         var id: Int
@@ -97,7 +96,10 @@ final class DeskModel: ObservableObject {
 /// What the menu-bar desk can do.
 enum DeskEvent {
     case desk(PadEvent)
-    case macScreen, macApp, home, menu
+    case macScreen, home, menu
+    /// The Mac Apps and Widgets dropdowns, under the circle at this frame in the panel (top-left
+    /// origin), or at the mouse when there is none.
+    case macApp(CGRect?), widgets(CGRect?)
     /// Home's taps, each the cover's own call on the Flip.
     case launcher(HomeAction)
     /// Home's Desk, Mac and Mac windows tools.
@@ -111,8 +113,8 @@ enum DeskEvent {
 }
 
 /// The desk in miniature, as the iPhone's remote and the Flip's cover draw it: the page's name and
-/// dots, the grid with its arrows, and under it three circles: the Mac's screen, the app in front
-/// on the Mac, and Home on the glasses.
+/// dots, the grid with its arrows, and under it four circles: the Mac's screen, the Mac's apps and
+/// the widgets (each a dropdown), and Home on the glasses.
 struct DeskPanel: View {
     @ObservedObject var model: DeskModel
     var send: (DeskEvent) -> Void
@@ -126,7 +128,7 @@ struct DeskPanel: View {
                 // Home up on the glasses: Home here, as the iPhone's APPS tab has it, to open things from.
                 GlassesHome(home: model.home, rounds: model.rounds, weatherCode: model.weatherCode, day: model.day,
                             macShown: model.macShown,
-                            deskEmpty: model.panels == 0, listing: model.listing,
+                            deskEmpty: model.panels == 0,
                             send: { send(.launcher($0)) }, tool: { send(.tool($0)) }, key: { send(.key($0)) })
                     .frame(height: 380)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -142,7 +144,6 @@ struct DeskPanel: View {
                 .overlay { if !model.usable { note } }
             }
             circles.padding(.top, 14)
-            if model.listing { windowList.padding(.top, 12) }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -205,14 +206,28 @@ struct DeskPanel: View {
 
     private var circles: some View {
         HStack(alignment: .top, spacing: 0) {
-            circle("Mac Screen", symbol: "display", lit: model.macShown, can: model.usable) { send(.macScreen) }
-            circle("Mac App", symbol: "macwindow", lit: model.listing, can: model.usable) { send(.macApp) }
-            circle("Home", symbol: "house.fill", lit: model.state.home, can: model.usable) { send(.home) }
+            circle("Mac Screen", symbol: "display", lit: model.macShown, can: model.usable) { _ in send(.macScreen) }
+            circle("Mac Apps", symbol: "macwindow", lit: !model.macWindows.isEmpty, can: model.usable, dropdown: true) {
+                send(.macApp($0))
+            }
+            circle("Widgets", symbol: "widget.small.badge.plus", lit: false, can: model.usable, dropdown: true) {
+                send(.widgets($0))
+            }
+            circle("Home", symbol: "house.fill", lit: model.state.home, can: model.usable) { _ in send(.home) }
         }
     }
 
-    private func circle(_ title: String, symbol: String, lit: Bool, can: Bool,
-                        action: @escaping () -> Void) -> some View {
+    /// One circle and its name. A dropdown's circle says so with a small chevron, and hands its
+    /// frame on, for the menu to open under it.
+    private func circle(_ title: String, symbol: String, lit: Bool, can: Bool, dropdown: Bool = false,
+                        action: @escaping (CGRect?) -> Void) -> some View {
+        Anchored { frame in
+            circleButton(title, symbol: symbol, lit: lit, can: can, dropdown: dropdown) { action(frame()) }
+        }
+    }
+
+    private func circleButton(_ title: String, symbol: String, lit: Bool, can: Bool, dropdown: Bool,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 7) {
                 ZStack {
@@ -222,8 +237,14 @@ struct DeskPanel: View {
                         .foregroundStyle(lit ? Look.accent : Look.ink)
                 }
                 .frame(width: 52, height: 52)
-                Caps(title, size: 9, tracking: 1.5, color: lit ? Look.accent : Look.inkDim)
-                    .frame(maxWidth: 110)
+                HStack(spacing: 3) {
+                    Caps(title, size: 9, tracking: 1.5, color: lit ? Look.accent : Look.inkDim)
+                    if dropdown {
+                        Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy))
+                            .foregroundStyle(lit ? Look.accent : Look.inkDim)
+                    }
+                }
+                .frame(maxWidth: 110)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -235,54 +256,6 @@ struct DeskPanel: View {
 }
 
 extension DeskPanel {
-    // ------------------------------------------------------------------ the Mac App list
-
-    /// The Mac's windows, each a row: its app's icon, the app and the window's title. Gold while
-    /// it is on the glasses; a click puts it there, or takes it off.
-    var windowList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Caps("Mac windows", size: 10, tracking: 2, color: Look.inkFaint).padding(.leading, 6).padding(.bottom, 6)
-            if model.windows.isEmpty {
-                Detail("No windows open on the Mac", size: 12, color: Look.inkFaint).padding(6)
-            } else {
-                ScrollView {
-                    VStack(spacing: 2) {
-                        ForEach(model.windows) { window in windowRow(window) }
-                    }
-                }
-                .frame(maxHeight: 280)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func windowRow(_ window: DeskModel.MacWindow) -> some View {
-        let on = model.macWindows.contains(window.id)
-        return Button { send(.window(window)) } label: {
-            HStack(spacing: 10) {
-                if let icon = model.icons["mac:\(window.bundle)"] {
-                    Image(decorative: icon, scale: 1).resizable().interpolation(.high).frame(width: 26, height: 26)
-                } else {
-                    Circle().fill(Color(white: 0x2A / 255)).frame(width: 26, height: 26)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Caps(window.app, size: 10, tracking: 1.5, color: on ? Look.accent : Look.ink)
-                    if !window.title.isEmpty {
-                        Text(window.title).font(Look.mont(11, .semibold)).foregroundStyle(Look.inkDim).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if on { Circle().fill(Look.accent).frame(width: 6, height: 6) }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Look.chip : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Look.accent : Look.edge, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in send(.hover(window, inside)) }
-    }
-
     /// A picture of the desk, for checking it without a Flip: two Flip apps and a Mac window.
     @MainActor static func shot(to url: URL, home: Bool = false) -> Bool {
         let model = DeskModel()
@@ -313,7 +286,6 @@ extension DeskPanel {
             model.day = false
             model.home = h
         }
-        model.listing = !home
         model.windows = [
             .init(id: 7, pid: 0, app: "Safari", title: "SuperAir — GitHub", bundle: "com.apple.Safari"),
             .init(id: 8, pid: 0, app: "Finder", title: "Downloads", bundle: "com.apple.finder"),
@@ -332,4 +304,22 @@ extension DeskPanel {
         CGImageDestinationAddImage(out, image, nil)
         return CGImageDestinationFinalize(out)
     }
+}
+
+/// A view that can say where it is in the panel when asked, without keeping it in state: the
+/// frame is read in the panel's own space, top-left origin, as the dropdowns open from it.
+struct Anchored<Content: View>: View {
+    @ViewBuilder var content: (_ frame: @escaping () -> CGRect?) -> Content
+    @State private var box = FrameBox()
+
+    var body: some View {
+        content { box.frame }
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { box.frame = g.frame(in: .global) }
+                    .onChange(of: g.frame(in: .global)) { _, f in box.frame = f }
+            })
+    }
+
+    final class FrameBox { var frame: CGRect? }
 }

@@ -22,3 +22,6 @@ keystore.properties
 
 # Written by the audio driver build into the vendored source
 mac/Driver/vendor/libASPL/compile_commands.json
+
+# Stills the unit tests draw (widgets); redrawn by testDebugUnitTest
+out/

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Window
 import dev.superair.mac.MacScreen
+import dev.superair.widgets.Widgets
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Thunderstorm
@@ -109,12 +111,14 @@ fun LauncherSheet() {
         }
         Home.openFolder?.let { id -> Home.folder(id)?.let { FolderCard(it) } }
         if (MacScreen.picking) MacWindowsCard()
+        if (Widgets.picking) WidgetsCard()
     }
 }
 
 private fun close() {
     Air.launcherOpen = false
     MacScreen.picking = false
+    Widgets.picking = false
     Home.openFolder = null
     Home.endSearch()
     Home.settingsOpen = false
@@ -175,6 +179,8 @@ private fun ToolRow() {
             lit = MacScreen.picking, enabled = MacScreen.peer != null) {
             if (MacScreen.picking) MacScreen.picking = false else MacScreen.pickWindow()
         }
+        // A widget onto the desk: the clock, the weather, the map.
+        Tool("tool:widgets", Icons.Rounded.DashboardCustomize, "Add a widget", lit = Widgets.picking) { Widgets.toggle() }
         Tool("tool:search", Icons.Rounded.Search, "Search", lit = Home.searching) {
             if (Home.searching) Home.endSearch() else Home.startSearch()
         }
@@ -356,6 +362,45 @@ private fun MacWindowsCard() {
                 }
             }
         }
+    }
+}
+
+/** The widgets, to put one on the desk: picked, it goes to the first free cells of its shape. */
+@Composable
+private fun WidgetsCard() {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
+            .cursorTarget("widgets-backdrop", Targets.FOLDER) { Widgets.picking = false },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.clip(RoundedCornerShape(36.dp)).background(Color(0xFF1C1C1C)).padding(horizontal = 30.dp, vertical = 26.dp)
+                .cursorTarget("widgets-card", Targets.FOLDER) { },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Widgets", color = Color.White, fontFamily = Mont, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
+            Spacer(Modifier.height(18.dp))
+            for (row in Widgets.Kind.entries.chunked(5)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (kind in row) WidgetTile(kind)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetTile(kind: Widgets.Kind) {
+    val key = "widget:${kind.id}"
+    val over = hovered(key)
+    val grow by animateFloatAsState(if (over) 1.1f else 1f, label = "widget")
+    Column(
+        Modifier.width(168.dp).height(176.dp).cursorTarget(key, Targets.FOLDER_ITEM) { Widgets.add(kind) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.padding(top = 10.dp).size(100.dp).scale(grow), contentAlignment = Alignment.Center) {
+            Image(Widgets.icon(kind), kind.title, Modifier.size(100.dp))
+            if (over) Box(Modifier.size(108.dp).border(3.dp, Color.White.copy(alpha = 0.7f), CircleShape))
+        }
+        Label(kind.title, over)
     }
 }
 

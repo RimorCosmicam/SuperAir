@@ -81,6 +81,8 @@ class PairingService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        // Steps are counted all day, glasses or not.
+        dev.superair.widgets.Steps.start(this)
         getSystemService(android.hardware.display.DisplayManager::class.java)
             .registerDisplayListener(displays, android.os.Handler(android.os.Looper.getMainLooper()))
         AirService.startIfWanted(this)

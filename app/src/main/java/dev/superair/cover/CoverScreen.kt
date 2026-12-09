@@ -286,7 +286,9 @@ private fun Desk(modifier: Modifier, openApps: () -> Unit) {
                     .background(if (focused) HudTheme.accent else HudTheme.inkFaint, pill))
                 val iconSize = if (p.spanY > 1) 28.dp else 20.dp
                 val macIcon = dev.superair.mac.MacScreen.iconOf(panel)
-                if (macIcon != null) androidx.compose.foundation.Image(macIcon, panel.app.label, Modifier.align(Alignment.Center).size(iconSize))
+                val widgetIcon = dev.superair.widgets.Widgets.icon(panel)
+                if (widgetIcon != null) androidx.compose.foundation.Image(widgetIcon, panel.app.label, Modifier.align(Alignment.Center).size(iconSize))
+                else if (macIcon != null) androidx.compose.foundation.Image(macIcon, panel.app.label, Modifier.align(Alignment.Center).size(iconSize))
                 else AppIcon(panel.app, Modifier.align(Alignment.Center).size(iconSize))
                 if (panel.full) BasicText("FULL", style = HudTheme.mont(8f, tracking = 1.5f, color = HudTheme.accent),
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))

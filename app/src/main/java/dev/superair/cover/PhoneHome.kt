@@ -73,6 +73,8 @@ import androidx.compose.material.icons.rounded.Close
 import dev.superair.glasses.RoundIcon
 import dev.superair.glasses.Weather
 import dev.superair.hud.HudTheme
+import dev.superair.widgets.Widgets
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,7 +101,8 @@ fun PhoneHome(modifier: Modifier, opened: () -> Unit) {
             if (Home.searching) SearchLine()
             if (Home.notificationsOpen) PhoneNotifications(Modifier.weight(1f).fillMaxWidth(), opened)
             else if (Home.pairingOpen) RemotePairing(Modifier.fillMaxWidth())
-            else if (Home.settingsOpen) PhoneSettings(Modifier.weight(1f)) else {
+            else if (Home.settingsOpen) PhoneSettings(Modifier.weight(1f))
+            else if (Widgets.picking) PhoneWidgets(Modifier.weight(1f).fillMaxWidth(), opened) else {
                 Grid(shown, page, Modifier.weight(1f).fillMaxWidth(), opened)
                 Dots(pages, page)
             }
@@ -123,6 +126,7 @@ private fun TopRow() {
             Weather.now?.let { BasicText("${it.temperature}°  ${Weather.label(it.code)}",
                 style = HudTheme.mont(10.5f, FontWeight.SemiBold, color = HudTheme.inkDim), maxLines = 1) }
         }
+        Tool(Icons.Rounded.DashboardCustomize, lit = Widgets.picking) { Widgets.toggle() }
         Tool(Icons.Rounded.Search, lit = Home.searching) { if (Home.searching) Home.endSearch() else Home.startSearch() }
         Tool(when (Home.sort) {
             Home.Sort.CUSTOM -> Icons.Rounded.ViewModule
@@ -500,6 +504,29 @@ private fun PhoneNotifications(modifier: Modifier, opened: () -> Unit) {
                             Image(Icons.Rounded.Close, "Clear", Modifier.size(16.dp), colorFilter = ColorFilter.tint(HudTheme.inkDim))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ widgets
+
+/** The widgets, in place of the page: a tap puts one on the desk, in the first free cells of its shape. */
+@Composable
+private fun PhoneWidgets(modifier: Modifier, opened: () -> Unit) {
+    val view = LocalView.current
+    Column(modifier.padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText("ADD A WIDGET TO THE DESK", style = HudTheme.mont(11f, tracking = 2f, color = HudTheme.inkDim))
+        Spacer(Modifier.height(22.dp))
+        for (row in Widgets.Kind.entries.chunked(5)) Row(Modifier.padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            for (kind in row) {
+                Column(Modifier.clickable {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    if (Widgets.add(kind) != null) opened()
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(Widgets.icon(kind), kind.title, Modifier.size(56.dp))
+                    BasicText(kind.title, style = HudTheme.mont(11f, FontWeight.SemiBold), modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }

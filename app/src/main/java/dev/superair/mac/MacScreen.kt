@@ -132,6 +132,7 @@ object MacScreen {
 
     /** Home's windows tool: the list of the Mac's windows, fresh from the Mac. */
     fun pickWindow() {
+        dev.superair.widgets.Widgets.picking = false
         picking = true
         listing = true
         send(JSONObject().put("t", "windows"))
@@ -328,10 +329,12 @@ object MacScreen {
             "mic" -> if (message.optBoolean("on")) micOn() else micOff()
             // The menu-bar desk: open or shut, and what is done on it, as the iPhone's miniature.
             "desk" -> RemoteInput.macDesk(message.optBoolean("on"))
-            "action", "panel", "home" -> RemoteInput.handle(message)
+            "action", "panel", "home", "widget" -> RemoteInput.handle(message)
             // Typing into Home's search, only while it is open: anything else would go to a panel.
             "text", "key" -> if (dev.superair.glasses.Home.searching) RemoteInput.handle(message)
             "icons" -> RemoteInput.macRounds(message.optJSONArray("pkgs"))
+            // The menu's Screenshot of the Glasses: what they show now, back to the Mac as a PNG.
+            "shot" -> shot()
             // Its Mac App circle: the window in front on the Mac onto the glasses, or off them.
             "toggleWindow" -> {
                 val id = message.optInt("id")
@@ -346,6 +349,20 @@ object MacScreen {
                 RemoteInput.stateChanged()
             }
         }
+    }
+
+    private fun shot() {
+        val host = Air.host ?: return send(JSONObject().put("t", "shot").put("error", "SuperAir is not running on the Flip"))
+        Thread {
+            val png = runCatching {
+                val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+                host.glassesShot(write)
+                write.close()
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use { it.readBytes() }
+            }.getOrNull()
+            send(if (png == null || png.isEmpty()) JSONObject().put("t", "shot").put("error", "The glasses are not plugged in")
+                else JSONObject().put("t", "shot").put("png", Base64.encodeToString(png, Base64.NO_WRAP)))
+        }.start()
     }
 
     /** The menu-bar desk's state, or an icon for it. */

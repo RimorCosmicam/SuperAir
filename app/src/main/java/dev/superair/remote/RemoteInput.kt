@@ -54,6 +54,8 @@ object RemoteInput {
             // Answered at once, not at the next look: the iPhone draws the page it is turned to.
             "home" -> { home(o); stateChanged() }
             "icons" -> rounds(o.optJSONArray("pkgs"))
+            // A widget onto the desk, from a widget+ picker elsewhere.
+            "widget" -> dev.superair.widgets.Widgets.add(o.optString("kind"))
         }
         stateChanged()
     }
@@ -266,9 +268,11 @@ object RemoteInput {
             // A Mac window's icon is its Mac app's, named by that app.
             val mac = dev.superair.mac.MacScreen.iconOf(p)
             val pkg = dev.superair.mac.MacScreen.bundleOf(p)?.let { "mac:$it" } ?: p.app.pkg
-            if (phone) { if (mac != null) sendIcon(pkg, mac.asAndroidBitmap()) else sendIcon(pkg) }
+            // A widget's icon is drawn here, not the package manager's.
+            val drawn = mac?.asAndroidBitmap() ?: dev.superair.widgets.Widgets.kindOf(p)?.let { dev.superair.widgets.Widgets.bitmap(it) }
+            if (phone) sendIcon(pkg, drawn)
             // The Mac draws its own apps' icons; the Flip's go across once.
-            if (macWatching && mac == null && !pkg.startsWith("mac:")) sendIcon(pkg, mac = true)
+            if (macWatching && mac == null && !pkg.startsWith("mac:")) sendIcon(pkg, drawn, mac = true)
             apps.put(JSONObject().put("id", p.key).put("label", p.app.label).put("pkg", pkg)
                 .put("focused", Air.focused == p).put("full", p.full).put("hidden", p.hidden)
                 .apply {

@@ -59,6 +59,13 @@ data class Grid(
         return null
     }
 
+    /** The free placement of this size closest to `near`, for a panel pushed out of its cells. */
+    fun nearestFreeSpot(taken: List<Place>, spanX: Int, spanY: Int, near: Place): Place? {
+        val spots = (0..rows - spanY).flatMap { row -> (0..columns - spanX).map { column -> Place(column, row, spanX, spanY) } }
+        return spots.filter { c -> taken.none { it overlaps c } }
+            .minWithOrNull(compareBy({ kotlin.math.abs(it.column - near.column) + kotlin.math.abs(it.row - near.row) }, { it.row }, { it.column }))
+    }
+
     companion object {
         const val COLUMNS = 6
         const val ROWS = 3

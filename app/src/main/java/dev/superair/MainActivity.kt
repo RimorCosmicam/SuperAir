@@ -46,11 +46,6 @@ class MainActivity : ComponentActivity() {
     private var lastDarkX = 0f
     private var lastDarkY = 0f
 
-    private companion object {
-        /** Two taps this close in time, and this close together, wake the dark cover. */
-        const val WAKE_TAPS_MS = 400L
-        const val WAKE_SLOP_PX = 160f
-    }
 
     /**
      * While the power button has the cover dark, every touch is dropped: the phone is in a pocket.
@@ -110,6 +105,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        live = java.lang.ref.WeakReference(this)
+        // A widget put on the desk while the cover was not in front: ask now, once a run.
+        askWaiting()
         // Once, for the weather on Home. Declining just leaves the clock without it.
         val prefs = getSharedPreferences("home", MODE_PRIVATE)
         if (!prefs.getBoolean("askedLocation", false) &&
@@ -134,6 +132,43 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 7) dev.superair.glasses.Weather.refresh(force = true)
+        if (requestCode == 8) dev.superair.widgets.Widgets.permissionsChanged()
+    }
+
+    companion object {
+        /** Two taps this close in time, and this close together, wake the dark cover. */
+        private const val WAKE_TAPS_MS = 400L
+        private const val WAKE_SLOP_PX = 160f
+
+        private var live: java.lang.ref.WeakReference<MainActivity>? = null
+
+        /** Widgets whose permissions have been asked for this run, so a refusal is not asked again and again. */
+        private val asked = HashSet<dev.superair.widgets.Widgets.Kind>()
+
+        /**
+         * What a widget needs, asked for on the cover. Only an activity in front may ask, so a
+         * widget added while the cover was elsewhere is asked for when it next comes forward.
+         */
+        fun askFor(kind: dev.superair.widgets.Widgets.Kind) {
+            val activity = live?.get()?.takeIf { !it.isFinishing && !it.isDestroyed && it.lifecycle.currentState.isAtLeast(
+                androidx.lifecycle.Lifecycle.State.RESUMED) } ?: return
+            val missing = dev.superair.widgets.Widgets.permissions(kind).filter {
+                activity.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+            asked += kind
+            // Precise location may be off while approximate is on: asking for both brings up the choice.
+            if (missing.isNotEmpty()) activity.requestPermissions(dev.superair.widgets.Widgets.permissions(kind).toTypedArray(), 8)
+        }
+
+        /** On coming forward: anything on the desk that still wants something, not yet asked. */
+        fun askWaiting() {
+            for (panel in Air.panels) {
+                val kind = dev.superair.widgets.Widgets.kindOf(panel) ?: continue
+                if (kind in asked) continue
+                askFor(kind)
+                if (kind in asked) return
+            }
+        }
     }
 }
 

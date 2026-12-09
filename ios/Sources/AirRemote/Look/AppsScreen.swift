@@ -109,7 +109,8 @@ public struct AppsScreen: View {
 
 // ------------------------------------------------------------------ the top
 
-/// The clock, the date and the weather, then Home's round tools: search, order, battery, settings.
+/// The clock, the date and the weather, then Home's round tools: widget+, search, order, battery,
+/// settings.
 private struct TopRow: View {
     var home: HomeState
     var now: Date
@@ -134,6 +135,7 @@ private struct TopRow: View {
             .font(Look.mont(10.5, .semibold)).foregroundStyle(Look.inkDim).lineLimit(1)
             .padding(.leading, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            widgets
             tool("magnifyingglass", lit: home.searching) { send(.search) }
             tool(sortSymbol, lit: false) { send(.sort) }
             battery
@@ -160,6 +162,25 @@ private struct TopRow: View {
         }
         .buttonStyle(.plain)
         .padding(.leading, 6)
+    }
+
+    /// widget+: the widgets in a dropdown, each onto the desk.
+    private var widgets: some View {
+        Menu {
+            Section("Add a widget") {
+                ForEach(GlassesWidgets.all, id: \.id) { w in
+                    Button { Haptic.tick(); send(.widget(w.id)) } label: { Label(w.title, systemImage: w.symbol) }
+                }
+            }
+        } label: {
+            Circle().fill(Color.white.opacity(0.14))
+                .frame(width: 44, height: 44)
+                .overlay(Image(systemName: "widget.small.badge.plus").font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.white))
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 6)
+        .accessibilityLabel("Add a widget")
     }
 
     /// The battery's percentage as a tool, gold while charging; it opens the notifications.

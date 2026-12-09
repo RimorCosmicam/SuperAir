@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.superair.mac.MacScreen
+import dev.superair.widgets.Widgets
 
 /**
  * The one cursor, living on the glasses and driven from the folded phone.
@@ -72,6 +73,12 @@ object Pointer {
         pressedOurs = false
         val panel = overPanel() ?: return
         Air.focus(panel)
+        if (!Widgets.owns(panel)) dev.superair.widgets.NoteData.writing = false
+        if (Widgets.owns(panel)) {
+            val b = Air.boundsOf(panel)
+            Widgets.click(panel, x - b.x, y - b.y, b.width.toFloat(), b.height.toFloat())
+            return
+        }
         pressed = true
         send(panel, { nx, ny -> MacScreen.mouse("down", nx, ny) }) { host, id, px, py -> host.touch(id, "down", px, py) }
     }
@@ -104,6 +111,7 @@ object Pointer {
         wake()
         if (dev.superair.glasses.Targets.scroll(x, y, dy)) return
         overPanel()?.let { panel ->
+            if (Widgets.owns(panel)) { Widgets.scroll(panel, dy); return }
             send(panel, { nx, ny -> MacScreen.scroll(nx, ny, dx, dy) }) { host, id, px, py -> host.scroll(id, px, py, dx, dy) }
         }
     }
@@ -127,6 +135,7 @@ object Pointer {
     fun type(text: String) {
         wake()
         if (dev.superair.glasses.Home.type(text)) return
+        if (Widgets.type(text)) return
         val panel = Air.focused ?: overPanel() ?: return
         if (MacScreen.owns(panel)) { MacScreen.aim(panel); MacScreen.text(text); return }
         if (panel.remoteId >= 0) runCatching { Air.host?.text(panel.remoteId, text) }
@@ -135,6 +144,7 @@ object Pointer {
     fun key(code: Int, meta: Int = 0) {
         wake()
         if (dev.superair.glasses.Home.key(code)) return
+        if (Widgets.key(code)) return
         val panel = Air.focused ?: overPanel() ?: return
         if (MacScreen.owns(panel)) { MacScreen.aim(panel); MacScreen.key(code, meta); return }
         if (panel.remoteId < 0) return

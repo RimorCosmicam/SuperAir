@@ -86,6 +86,7 @@ object GlassesPresenter {
             app = context.applicationContext
             Home.init(app)
             Weather.start(app)
+            dev.superair.widgets.Widgets.init(app)
             Battery.start(app)
         }
         if (!running) {

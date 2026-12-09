@@ -97,5 +97,8 @@ interface IAirHost {
     // written to the pipe until closeMic or until the pipe's other end is closed. The shell may
     // record where the app may not, folded and in the background.
     void openMic(in ParcelFileDescriptor pipe, int rate);
+
+    /** What the glasses show now, as a PNG written to the pipe, which is then closed. Empty: no glasses. */
+    void glassesShot(in ParcelFileDescriptor pipe);
     void closeMic();
 }

@@ -205,6 +205,7 @@ object Air {
 
     fun close(panel: PanelState) {
         if (dev.superair.mac.MacScreen.owns(panel)) dev.superair.mac.MacScreen.closed(panel)
+        else if (dev.superair.widgets.Widgets.owns(panel)) Unit
         else runCatching { host?.closePanel(panel.remoteId) }
         forget(panel)
     }
@@ -347,12 +348,49 @@ object Air {
 
     fun place(panel: PanelState, place: Place) {
         panel.place = grid.clamp(place)
+        makeRoom(panel)
     }
 
     /** Set a panel's footprint outright, which is what the size chooser asks for. */
     fun resizeTo(panel: PanelState, spanX: Int, spanY: Int) {
         val (minX, minY) = smallest(panel)
         panel.place = grid.clamp(panel.place.copy(spanX = spanX.coerceAtLeast(minX), spanY = spanY.coerceAtLeast(minY)))
+        makeRoom(panel)
+    }
+
+    /** The panel being moved or sized, and when: one drag is one run of these. */
+    private var mover: PanelState? = null
+    private var lastMove = 0L
+    /** Where the panels this drag pushed aside were, to go back to once it moves on. */
+    private val pushed = HashMap<PanelState, Place>()
+
+    /**
+     * Nothing ends up under a panel that is moved or sized: whatever it now covers slides to the
+     * nearest free cells of its own size on that page. A drag passes over the desk cell by cell,
+     * so a panel pushed aside goes back to where it was as soon as the drag has moved on from it.
+     * With no room anywhere for it, it stays where it is.
+     */
+    private fun makeRoom(panel: PanelState) {
+        if (panel.full) return
+        val now = System.currentTimeMillis()
+        if (mover != panel || now - lastMove > 1_500) pushed.clear()
+        mover = panel
+        lastMove = now
+        val others = panels.filter { it != panel && it.page == panel.page && !it.full }
+        for ((p, home) in pushed.toList()) {
+            if (p !in others) { pushed.remove(p); continue }
+            if (!(home overlaps panel.place) && others.none { it != p && it.place overlaps home }) {
+                p.place = home
+                pushed.remove(p)
+            }
+        }
+        for (p in others) {
+            if (!(p.place overlaps panel.place)) continue
+            val taken = others.filter { it != p }.map { it.place } + panel.place
+            val spot = grid.nearestFreeSpot(taken, p.place.spanX, p.place.spanY, pushed[p] ?: p.place) ?: continue
+            pushed.putIfAbsent(p, p.place)
+            p.place = spot
+        }
     }
 
     /** The fewest cells a panel can have: one, or more for the Mac, whose screen needs the room. */
@@ -366,6 +404,7 @@ object Air {
             spanX = (current.spanX + dx).coerceIn(smallest(panel).first, Grid.COLUMNS),
             spanY = (current.spanY + dy).coerceIn(smallest(panel).second, Grid.ROWS),
         ))
+        makeRoom(panel)
     }
 
     /** A line at the bottom of the view for a few seconds. */

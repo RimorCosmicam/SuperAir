@@ -323,13 +323,13 @@ object Home {
 
     fun toggleNotifications() {
         notificationsOpen = !notificationsOpen
-        if (notificationsOpen) { settingsOpen = false; endSearch() }
+        if (notificationsOpen) { settingsOpen = false; endSearch(); dev.superair.widgets.Widgets.picking = false }
     }
 
     fun toggleSettings() {
         settingsOpen = !settingsOpen
         pairingOpen = false
-        if (settingsOpen) { notificationsOpen = false; endSearch() }
+        if (settingsOpen) { notificationsOpen = false; endSearch(); dev.superair.widgets.Widgets.picking = false }
     }
     fun endSearch() { searching = false; query = ""; page = 0 }
 

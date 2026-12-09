@@ -62,7 +62,10 @@ fun AirScene() {
                     .alpha(if (panel.dragging) 0.4f else 1f)
             ) {
                 val error = panel.error
-                if (error == null) {
+                if (dev.superair.widgets.Widgets.owns(panel)) {
+                    // Ours: drawn here, not run in a display.
+                    dev.superair.widgets.WidgetPanel(panel, bounds.width, bounds.height)
+                } else if (error == null) {
                     PanelSurface(panel, panelDpi, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)))
                     // The Mac's panel says what it is waiting for, rather than staying black.
                     if (dev.superair.mac.MacScreen.isScreen(panel)) {

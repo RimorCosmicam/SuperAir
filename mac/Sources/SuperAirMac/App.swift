@@ -161,6 +161,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             if !streamer.running { startStreaming() } else if changed { resize() }
         case "keyframe":
             if let win = message["win"] as? Int { windows.keyFrame(CGWindowID(win)) } else { streamer.keyFrame() }
+        case "shot":
+            saveShot(message)
         case "windows":
             Task { await windows.list() }
         case "window":
@@ -278,6 +280,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         let show = action(streamer.running ? "Take Off the Glasses" : "Show on the Glasses", #selector(toggleShow))
         show.isEnabled = connected
         menu.addItem(show)
+        let shot = action("Screenshot of the Glasses", #selector(glassesShot))
+        shot.isEnabled = connected
+        menu.addItem(shot)
 
         let soundItem = action("Sound on the Glasses", #selector(toggleSound))
         soundItem.state = defaults.bool(forKey: "sound") ? .on : .off
@@ -315,7 +320,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             return
         }
         if popover.isShown { popover.performClose(nil); return }
-        desk.listing = false
         guard let button = item.button else { return }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -345,16 +349,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             }
         case .macScreen:
             toggleShow()
-        case .macApp:
-            // The Mac's windows, fresh each time the list opens.
-            peek.reset()
-            if !desk.listing {
-                desk.windows = DeskModel.windowList()
-                for w in desk.windows where desk.icons["mac:\(w.bundle)"] == nil {
-                    desk.icons["mac:\(w.bundle)"] = DeskModel.appIcon(bundle: w.bundle)
-                }
-            }
-            desk.listing.toggle()
+        case let .macApp(frame):
+            dropdown(windowsMenu(), under: frame)
+        case let .widgets(frame):
+            dropdown(widgetsMenu(), under: frame)
         case let .hover(window, inside):
             if inside { peek.show(window.id, near: popover.contentViewController?.view.window?.screen) }
             else { peek.hide(window.id) }
@@ -375,7 +373,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             switch tool {
             case .desk: link.send(RemoteWire.action("home"))
             case .mac: toggleShow()
-            case .macWindows: deskEvent(.macApp)
+            case .macWindows: deskEvent(.macApp(nil))
+            case .widgets: deskEvent(.widgets(nil))
             }
         case let .key(key):
             switch key {
@@ -388,6 +387,81 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         }
     }
 
+    // ------------------------------------------------------------------ the dropdowns
+
+    /// A menu opened from the desk: under the circle it came from, or at the mouse.
+    private func dropdown(_ menu: NSMenu, under frame: CGRect?) {
+        guard let view = popover.contentViewController?.view else { return }
+        let point: NSPoint
+        if let frame {
+            let y = frame.maxY + 4
+            point = NSPoint(x: frame.minX, y: view.isFlipped ? y : view.bounds.height - y)
+        } else if let window = view.window {
+            point = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        } else { return }
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    /// The Mac's windows, fresh each time: a tick on those on the glasses; a pick puts one there
+    /// or takes it off. Highlighting one shows where it is on the Mac.
+    private func windowsMenu() -> NSMenu {
+        peek.reset()
+        desk.windows = DeskModel.windowList()
+        for w in desk.windows where desk.icons["mac:\(w.bundle)"] == nil {
+            desk.icons["mac:\(w.bundle)"] = DeskModel.appIcon(bundle: w.bundle)
+        }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(disabled("Mac windows"))
+        if desk.windows.isEmpty { menu.addItem(disabled("No windows open on the Mac")) }
+        for (index, window) in desk.windows.enumerated() {
+            let title = window.title.isEmpty ? window.app : "\(window.app) — \(window.title)"
+            let item = NSMenuItem(title: title, action: #selector(windowPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = desk.macWindows.contains(window.id) ? .on : .off
+            if let icon = desk.icons["mac:\(window.bundle)"] {
+                item.image = NSImage(cgImage: icon, size: NSSize(width: 18, height: 18))
+            }
+            menu.addItem(item)
+        }
+        menuPeek.windows = desk.windows
+        menuPeek.show = { [weak self] id in
+            guard let self else { return }
+            if let id { self.peek.show(id, near: self.popover.contentViewController?.view.window?.screen) }
+            else { self.peek.hide() }
+        }
+        menu.delegate = menuPeek
+        return menu
+    }
+
+    @objc private func windowPicked(_ item: NSMenuItem) {
+        guard desk.windows.indices.contains(item.tag) else { return }
+        deskEvent(.window(desk.windows[item.tag]))
+    }
+
+    /// The widgets, each onto the desk in the first free cells of its shape.
+    private func widgetsMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(disabled("Add a widget"))
+        for w in GlassesHome.widgets {
+            let item = NSMenuItem(title: w.title, action: #selector(widgetPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = w.id
+            item.image = NSImage(systemSymbolName: w.symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func widgetPicked(_ item: NSMenuItem) {
+        guard let kind = item.representedObject as? String else { return }
+        link.send(["t": "widget", "kind": kind])
+    }
+
+    private let menuPeek = MenuPeek()
+
     private func disabled(_ title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
@@ -398,6 +472,38 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
         item.target = self
         return item
+    }
+
+    /// What the glasses show now, asked of the Flip; it comes back as a "shot" and is saved here.
+    @objc private func glassesShot() {
+        link.send(["t": "shot"])
+    }
+
+    /// The glasses' picture from the Flip, saved where the Mac saves its own screenshots and named
+    /// as they are, with the Mac's shutter sound.
+    private func saveShot(_ message: [String: Any]) {
+        guard let text = message["png"] as? String, let png = Data(base64Encoded: text) else {
+            let alert = NSAlert()
+            alert.messageText = "No screenshot of the glasses"
+            alert.informativeText = message["error"] as? String ?? "The Flip sent nothing back."
+            alert.runModal()
+            return
+        }
+        let folder = (UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"))
+            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let file = folder.appendingPathComponent("Glasses Screenshot \(f.string(from: Date())).png")
+        do {
+            try png.write(to: file)
+            NSSound(contentsOfFile: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif",
+                    byReference: true)?.play()
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
     }
 
     /// The same as the Mac tool on the glasses.
@@ -566,5 +672,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDeleg
             IOPMAssertionRelease(awake)
             awake = 0
         }
+    }
+}
+
+/// The Mac Apps dropdown's highlight: the window under it shown where it is on the Mac.
+@MainActor
+final class MenuPeek: NSObject, NSMenuDelegate {
+    var windows: [DeskModel.MacWindow] = []
+    var show: (Int?) -> Void = { _ in }
+
+    nonisolated func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        let tag = item?.action == nil ? nil : item?.tag
+        MainActor.assumeIsolated {
+            if let tag, windows.indices.contains(tag) { show(windows[tag].id) } else { show(nil) }
+        }
+    }
+
+    nonisolated func menuDidClose(_ menu: NSMenu) {
+        MainActor.assumeIsolated { show(nil) }
     }
 }

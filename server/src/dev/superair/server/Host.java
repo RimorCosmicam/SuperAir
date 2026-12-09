@@ -483,13 +483,30 @@ final class Host extends IAirHost.Stub {
         }
         Log.d("watching the power key on " + device);
         java.util.concurrent.ExecutorService work = java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.ExecutorService shots = java.util.concurrent.Executors.newSingleThreadExecutor();
         while (true) {
             try {
                 java.lang.Process p = new ProcessBuilder("getevent", "-ql", device).redirectErrorStream(true).start();
                 try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
                     String line;
+                    // The phone's screenshot is power and volume down held together, and both
+                    // come from this one device: the glasses are taken at the same moment.
+                    boolean power = false, volume = false, shot = false;
                     while ((line = r.readLine()) != null) {
-                        if (line.contains("KEY_POWER") && line.contains("DOWN")) work.execute(this::powerPressed);
+                        // "EV_KEY  KEY_VOLUMEDOWN  DOWN": the state is the last word, never the key's name.
+                        String[] words = line.trim().split("\\s+");
+                        String state = words[words.length - 1];
+                        if (!state.equals("DOWN") && !state.equals("UP")) continue;
+                        boolean down = state.equals("DOWN");
+                        if (line.contains("KEY_POWER")) {
+                            if (down) work.execute(this::powerPressed);
+                            power = down;
+                        } else if (line.contains("KEY_VOLUMEDOWN")) {
+                            volume = down;
+                        } else continue;
+                        if (power || volume) Log.d("keys: power " + power + ", volume down " + volume);
+                        if (power && volume && !shot) { shot = true; shots.execute(this::glassesScreenshot); }
+                        if (!power && !volume) shot = false;
                     }
                 }
                 Thread.sleep(1000);
@@ -500,6 +517,73 @@ final class Host extends IAirHost.Stub {
                 Log.e("power key", e);
                 try { Thread.sleep(2000); } catch (InterruptedException ie) { return; }
             }
+        }
+    }
+
+    /**
+     * The glasses as they are now, beside the phone's own screenshot: in DCIM/Screenshots, named
+     * as One UI names its own, so the Gallery shows the two together.
+     */
+    private void glassesScreenshot() {
+        byte[] png = captureGlasses();
+        if (png == null) return;
+        String name = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
+        java.io.File dir = new java.io.File("/sdcard/DCIM/Screenshots");
+        dir.mkdirs();
+        java.io.File file = new java.io.File(dir, "Screenshot_" + name + "_Glasses.png");
+        // Written through the shared storage, which the media store indexes as it is closed.
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+            out.write(png);
+            Log.d("glasses screenshot: " + file);
+        } catch (Exception e) {
+            Log.e("glasses screenshot", e);
+        }
+    }
+
+    /** The glasses' picture as a PNG, from screencap, or null without them. */
+    private byte[] captureGlasses() {
+        int id = glassesDisplay();
+        if (id < 0) return null;
+        String physical = physicalId(id);
+        if (physical == null) { Log.d("no physical id for display " + id + "; no glasses screenshot"); return null; }
+        try {
+            java.lang.Process p = new ProcessBuilder("screencap", "-p", "-d", physical).start();
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(1 << 20);
+            try (java.io.InputStream in = p.getInputStream()) {
+                byte[] buffer = new byte[1 << 16];
+                for (int n; (n = in.read(buffer)) > 0; ) bytes.write(buffer, 0, n);
+            }
+            p.waitFor();
+            return bytes.size() > 0 ? bytes.toByteArray() : null;
+        } catch (Exception e) {
+            Log.e("screencap", e);
+            return null;
+        }
+    }
+
+    @Override public void glassesShot(android.os.ParcelFileDescriptor pipe) {
+        new Thread(() -> {
+            try (java.io.FileOutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe)) {
+                byte[] png = captureGlasses();
+                if (png != null) out.write(png);
+                Log.d("glasses screenshot for the Mac: " + (png == null ? "none" : png.length + " bytes"));
+            } catch (Exception e) {
+                Log.e("glasses shot", e);
+            }
+        }, "superair-shot").start();
+    }
+
+    /** The physical display id screencap takes, for a logical display id. Hidden, so by reflection. */
+    private static String physicalId(int displayId) {
+        try {
+            Display display = Sys.context().getSystemService(DisplayManager.class).getDisplay(displayId);
+            Object address = Display.class.getMethod("getAddress").invoke(display);
+            if (address == null) return null;
+            Object physical = address.getClass().getMethod("getPhysicalDisplayId").invoke(address);
+            return String.valueOf(physical);
+        } catch (Exception e) {
+            Log.e("physical display id", e);
+            return null;
         }
     }
 
