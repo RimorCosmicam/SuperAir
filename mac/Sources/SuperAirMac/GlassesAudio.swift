@@ -170,22 +170,65 @@ final class GlassesAudio: @unchecked Sendable {
     // ------------------------------------------------------------------ the Mac's output
 
     /// The Mac's sound to the glasses, remembering where it was; or back to where it was.
+    ///
+    /// Only a real device is remembered and gone back to: a headset, speakers, a display. Never a
+    /// virtual one (a loopback driver, SuperAir's own), so sound can't end up somewhere silent. If the
+    /// one from before is gone, the Mac's own speakers. The input goes back the same way, if the
+    /// glasses' mic was left as the Mac's microphone.
     func useGlasses(_ on: Bool) {
         guard let glasses = Self.device(Self.glassesUID) else { return }
-        let current = Self.defaultOutput(kAudioHardwarePropertyDefaultOutputDevice)
+        let output = Self.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
         if on {
-            guard current != glasses else { return }
-            if let current, let uid = Self.uid(current) { UserDefaults.standard.set(uid, forKey: "outputBefore") }
+            if output == glasses { return }
+            if let output, Self.isReal(output), let uid = Self.uid(output) {
+                UserDefaults.standard.set(uid, forKey: "outputBefore")
+            }
+            if let input = Self.defaultDevice(kAudioHardwarePropertyDefaultInputDevice), Self.isReal(input),
+               let uid = Self.uid(input) {
+                UserDefaults.standard.set(uid, forKey: "inputBefore")
+            }
             Self.setDefault(kAudioHardwarePropertyDefaultOutputDevice, glasses)
             Self.setDefault(kAudioHardwarePropertyDefaultSystemOutputDevice, glasses)
-        } else {
-            guard current == glasses else { return }
-            let before = UserDefaults.standard.string(forKey: "outputBefore").flatMap(Self.device)
-                ?? Self.outputs().first { $0 != glasses }
-            guard let before else { return }
-            Self.setDefault(kAudioHardwarePropertyDefaultOutputDevice, before)
-            Self.setDefault(kAudioHardwarePropertyDefaultSystemOutputDevice, before)
+            return
         }
+        if output == glasses, let back = Self.back("outputBefore", output: true) {
+            Self.log.info("sound back to \(Self.uid(back) ?? "?", privacy: .public)")
+            Self.setDefault(kAudioHardwarePropertyDefaultOutputDevice, back)
+            Self.setDefault(kAudioHardwarePropertyDefaultSystemOutputDevice, back)
+        }
+        if let mic = Self.device(Self.micUID), Self.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) == mic,
+           let back = Self.back("inputBefore", output: false) {
+            Self.log.info("microphone back to \(Self.uid(back) ?? "?", privacy: .public)")
+            Self.setDefault(kAudioHardwarePropertyDefaultInputDevice, back)
+        }
+    }
+
+    /// Where the Mac's output or input goes back to: the real device from before, if it is still
+    /// here; else the Mac's own; else any real one.
+    private static func back(_ key: String, output: Bool) -> AudioObjectID? {
+        let candidates = devices(output: output).filter(isReal)
+        if let uid = UserDefaults.standard.string(forKey: key), let before = device(uid), candidates.contains(before) {
+            return before
+        }
+        return candidates.first { transport($0) == kAudioDeviceTransportTypeBuiltIn } ?? candidates.first
+    }
+
+    /// A device you can hear or speak into: not virtual, not an aggregate, not SuperAir's.
+    private static func isReal(_ id: AudioObjectID) -> Bool {
+        let type = transport(id)
+        guard type != kAudioDeviceTransportTypeVirtual, type != kAudioDeviceTransportTypeAggregate,
+              type != kAudioDeviceTransportTypeAutoAggregate else { return false }
+        let uid = uid(id)
+        return uid != glassesUID && uid != micUID
+    }
+
+    private static func transport(_ id: AudioObjectID) -> UInt32 {
+        var type: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(id, &address, 0, nil, &size, &type)
+        return type
     }
 
     /// Called on the main queue whenever Core Audio's devices change: the driver installed, Core
@@ -226,11 +269,12 @@ final class GlassesAudio: @unchecked Sendable {
         return ids
     }
 
-    private static func outputs() -> [AudioObjectID] {
+    private static func devices(output: Bool) -> [AudioObjectID] {
         devices().filter { id in
             var size: UInt32 = 0
             var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
-                                                     mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+                                                     mScope: output ? kAudioDevicePropertyScopeOutput : kAudioDevicePropertyScopeInput,
+                                                     mElement: kAudioObjectPropertyElementMain)
             return AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr && size > 0
         }
     }
@@ -244,7 +288,7 @@ final class GlassesAudio: @unchecked Sendable {
         return uid.takeRetainedValue() as String
     }
 
-    private static func defaultOutput(_ selector: AudioObjectPropertySelector) -> AudioObjectID? {
+    private static func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioObjectID? {
         var id = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
